@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.5
+
+- Added a canvas-first drawing workspace with a top toolbar, a brush control rail, and a row of drawing tools.
+- Added a collapsible right-side Layers panel with thumbnails, visibility controls, and layer locking.
+
+## 0.1.4
+
+- Added a dark splash screen with the pencilsDown logo and the app version beneath the studio title.
+
 ## 0.1.3
 
 - Added ink opacity to the Colors menu, plus a highlighter and fine and soft airbrushes.

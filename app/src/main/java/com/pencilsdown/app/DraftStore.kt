@@ -32,7 +32,8 @@ class DraftStore(directory: File) {
             sketch = json.optBoolean("sketch"),
             sketchWeight = json.optInt("sketchWeight").coerceIn(0, MAX_SKETCH_WEIGHT),
             layers = json.optJSONArray("layers")?.objects { layer ->
-                InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true))
+                InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
+                    layer.optBoolean("locked", false))
             }?.ifEmpty { Draft().layers } ?: Draft().layers
         )
     }
@@ -50,7 +51,8 @@ class DraftStore(directory: File) {
         }
         val layers = JSONArray()
         for (layer in draft.layers) layers.put(
-            JSONObject().put("id", layer.id).put("name", layer.name).put("visible", layer.visible)
+            JSONObject().put("id", layer.id).put("name", layer.name)
+                .put("visible", layer.visible).put("locked", layer.locked)
         )
         val json = JSONObject().put("layers", layers).put("ink", ink).put("guide", draft.guide)
             .put("photo", draft.hasPhoto).put("sketch", draft.sketch).put("sketchWeight", draft.sketchWeight)

@@ -36,7 +36,7 @@ data class Stroke(
     val tool: BrushTool = BrushTool.Ballpoint,
     val opacity: Float = 1f
 )
-data class InkLayer(val id: String, val name: String, val visible: Boolean = true)
+data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
 data class Draft(
     val strokes: List<Stroke> = emptyList(),
     val guide: String = "",
