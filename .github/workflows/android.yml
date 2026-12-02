@@ -37,8 +37,8 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - name: Install Android SDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0
       - name: Build and test
         run: bash gradlew assembleDebug testDebugUnitTest --console=plain
       - name: Package and verify the APK
@@ -79,6 +79,7 @@ jobs:
           gh release create "v$VERSION" "release/pencilsDown-v$VERSION-debug.apk" release/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "pencilsDown v$VERSION" \
             --prerelease --notes "Installable debug APK. The community preview and drawing drafts are stored on the device."
+
 
 
 
