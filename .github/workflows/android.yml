@@ -1,0 +1,82 @@
+name: Android build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the app version as a GitHub prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - name: Check out the workflow commit
+        run: |
+          object_format=sha1
+          if [[ ${#GITHUB_SHA} -eq 64 ]]; then object_format=sha256; fi
+          git init --object-format="$object_format"
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Build and test
+        run: bash gradlew assembleDebug testDebugUnitTest --console=plain
+      - name: Package and verify the APK
+        id: package
+        run: |
+          version=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir release
+          cp app/build/outputs/apk/debug/app-debug.apk "release/pencilsDown-v$version-debug.apk"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "release/pencilsDown-v$version-debug.apk"
+          cd release
+          sha256sum "pencilsDown-v$version-debug.apk" > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pencilsDown-v${{ steps.package.outputs.version }}-android
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pencilsDown-v${{ needs.build.outputs.version }}-android
+          path: release
+      - name: Publish Android prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          gh release create "v$VERSION" "release/pencilsDown-v$VERSION-debug.apk" release/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "pencilsDown v$VERSION" \
+            --prerelease --notes "Installable debug APK. The community preview and drawing drafts are stored on the device."
+
+
