@@ -21,12 +21,18 @@ class DraftStore(directory: File) {
             strokes = json.getJSONArray("ink").objects { stroke ->
                 Stroke(stroke.getInt("color"), stroke.getDouble("width").toFloat(),
                     stroke.getJSONArray("points").objects { point ->
-                        Dot(point.getDouble("x").toFloat(), point.getDouble("y").toFloat())
-                    })
+                        Dot(point.getDouble("x").toFloat(), point.getDouble("y").toFloat(),
+                            point.optDouble("pressure", 1.0).toFloat().coerceIn(0f, 1f))
+                    }, stroke.optString("layer", BASE_LAYER_ID),
+                    BrushTool.entries.firstOrNull { it.name == stroke.optString("tool") } ?: BrushTool.Ballpoint)
             },
             guide = json.optString("guide"),
             hasPhoto = json.optBoolean("photo"),
-            sketch = json.optBoolean("sketch")
+            sketch = json.optBoolean("sketch"),
+            sketchWeight = json.optInt("sketchWeight").coerceIn(0, MAX_SKETCH_WEIGHT),
+            layers = json.optJSONArray("layers")?.objects { layer ->
+                InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true))
+            }?.ifEmpty { Draft().layers } ?: Draft().layers
         )
     }
 
@@ -35,12 +41,17 @@ class DraftStore(directory: File) {
         for (stroke in draft.strokes) {
             val points = JSONArray()
             for (point in stroke.points) {
-                points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()))
+                points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()).put("pressure", point.pressure.toDouble()))
             }
-            ink.put(JSONObject().put("color", stroke.color).put("width", stroke.width.toDouble()).put("points", points))
+            ink.put(JSONObject().put("color", stroke.color).put("width", stroke.width.toDouble())
+                .put("points", points).put("layer", stroke.layerId).put("tool", stroke.tool.name))
         }
-        val json = JSONObject().put("ink", ink).put("guide", draft.guide)
-            .put("photo", draft.hasPhoto).put("sketch", draft.sketch)
+        val layers = JSONArray()
+        for (layer in draft.layers) layers.put(
+            JSONObject().put("id", layer.id).put("name", layer.name).put("visible", layer.visible)
+        )
+        val json = JSONObject().put("layers", layers).put("ink", ink).put("guide", draft.guide)
+            .put("photo", draft.hasPhoto).put("sketch", draft.sketch).put("sketchWeight", draft.sketchWeight)
         val output = document.startWrite()
         try {
             output.write(json.toString().encodeToByteArray())
@@ -98,7 +109,7 @@ class LocalPhoto(private val context: Context, directory: File) {
     }
 }
 
-fun makeSketch(bitmap: Bitmap): Bitmap {
+fun makeSketch(bitmap: Bitmap, weight: Int): Bitmap {
     val w = bitmap.width
     val h = bitmap.height
     val pixels = IntArray(w * h)
@@ -125,10 +136,15 @@ fun makeSketch(bitmap: Bitmap): Bitmap {
         val sum = sums[bottom * stride + right] - sums[top * stride + right] -
             sums[bottom * stride + left] + sums[top * stride + left]
         val mean = sum / ((right - left) * (bottom - top))
-        val tone = pencilGray(gray[y * w + x], mean)
-        pixels[y * w + x] = Color.rgb(tone, tone, tone)
+        pixels[y * w + x] = pencilGray(gray[y * w + x], mean)
     }
-    return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    val thickness = if (weight == 0) 0 else maxOf(weight, minOf(w, h) * weight / 600)
+    val sketch = thickenSketch(pixels, w, h, thickness)
+    for (i in sketch.indices) {
+        val tone = sketch[i]
+        sketch[i] = Color.rgb(tone, tone, tone)
+    }
+    return Bitmap.createBitmap(sketch, w, h, Bitmap.Config.ARGB_8888)
 }
 
 

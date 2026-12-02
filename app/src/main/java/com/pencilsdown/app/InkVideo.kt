@@ -15,7 +15,8 @@ private const val FPS = 24
 const val PAPER = 0xfffaf6eb.toInt()
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-fun exportInkVideo(strokes: List<Stroke>, output: File) {
+fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) {
+    val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
     val points = strokes.sumOf { it.points.size }
     require(points > 0)
     val movingFrames = (points / 3).coerceIn(FPS, FPS * 25)
@@ -51,7 +52,8 @@ fun exportInkVideo(strokes: List<Stroke>, output: File) {
                     } else {
                         canvas.drawColor(PAPER)
                         val count = (points.toLong() * frame / (movingFrames - 1)).coerceAtMost(points.toLong()).toInt()
-                        paintInk(canvas, inkFrame(strokes, count), SIZE.toFloat())
+                        val frameInk = inkFrame(strokes, count).sortedBy { layerRanks.getValue(it.layerId) }
+                        paintInk(canvas, frameInk, SIZE.toFloat())
                         bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
                         requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels) }
                         codec.queueInputBuffer(input, 0, SIZE * SIZE * 3 / 2, pts, 0)

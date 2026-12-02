@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Added canvas zoom and pan, visible ink layers, selectable sketch line thickness, and a Record button above the canvas.
+- Added stylus-only drawing with five pressure-sensitive pen, pencil, and marker tools.
+- Added a layer-specific eraser and a collapsible color menu.
+- Show full-color reference photos at full opacity.
+
 ## 0.1.1
 
 - Build and test the Android app on GitHub Actions for pull requests and updates to main.
@@ -9,3 +16,4 @@
 
 - Added the dark-mode drawing studio, local drafts, coloring pages, templates, video lesson, drawing challenge, photo-to-sketch conversion, and ink-only MP4 export.
 - Added an on-device community preview for posts, likes, comments, and follows.
+
