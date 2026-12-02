@@ -1,0 +1,11 @@
+<resources>
+    <color name="studio_window_background">#15161E</color>
+
+    <style name="Theme.PencilsDown" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/studio_window_background</item>
+    </style>
+
+    <style name="Theme.PencilsDown.Launch" parent="Theme.PencilsDown">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+</resources>

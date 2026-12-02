@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.3.
+pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.5. The installed version is shown beneath the app name.
 
 ## Build and install
 
@@ -26,11 +26,12 @@ On Windows, if Java reports a certificate error and your network certificate is 
 ## Drawing and local community
 
 - Draw with touch or stylus, or enable Pen only to keep finger touches from making strokes. Choose a ballpoint, fountain pen, graphite pencil, soft pencil, marker, highlighter, fine airbrush, or soft airbrush. The pens, pencils, markers, and airbrushes vary their width with pressure when the stylus and device support it.
-- Pinch to zoom and drag with two fingers to pan. Use + and − above the canvas to change zoom, or tap the zoom percentage to reset it. Open Layers to add, select, hide, reorder, rename, or delete ink layers. Undo, redo, and clear apply to the selected layer.
-- Open Colors on the right to pick an ink color or adjust ink opacity. Close colors hides the submenu. The size slider sets the brush or eraser size. The Eraser removes ink only from the selected layer. Drafts save on-device and can be reopened from Draw → Drafts. Use New drawing to start another draft.
+- Pinch to zoom and drag with two fingers to pan. Use + and − below the canvas to change zoom, or tap the zoom percentage to reset it. Use Undo and Redo in the top toolbar for the selected layer.
+- Tap the Layers button in the top toolbar to open or hide the right panel. Select a layer from its thumbnail, use the eye to toggle visibility, and use the lock to protect its strokes. The layer menu has move, rename, and delete actions.
+- Use the left rail to control brush or eraser size, ink opacity, and color. Use Brushes to pick a brush or toggle Pen only. Use the drawing options menu to open drafts, start a new drawing, save, post, or clear the selected layer.
 - Explore includes two coloring pages, two composition templates, a flower video lesson with step-by-step tracing, and a drawing challenge prompt.
 - Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a pencil-style grayscale sketch on-device. Use Sketch line thickness to adjust the generated lines. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
-- Start recording above the canvas captures new ink on visible layers. Stop recording automatically saves a separate H.264 MP4 in Movies/pencilsDown on Android 10 or later. On earlier Android devices the recording is saved in the app. Share video and Save a copy let you send it or copy it to a location you choose. Save drawing writes a PNG of the current ink. The recorder receives stroke vectors only. Imported photos, sketch guides, coloring pages, templates, lesson media, and ink drawn before recording are excluded.
+- Record on the bottom toolbar captures new ink on visible layers. Stop recording automatically saves a separate H.264 MP4 in Movies/pencilsDown on Android 10 or later. On earlier Android devices the recording is saved in the app. Share video and Save a copy let you send it or copy it to a location you choose. Save drawing writes a PNG of the current ink. The recorder receives stroke vectors only. Imported photos, sketch guides, coloring pages, templates, lesson media, and ink drawn before recording are excluded.
 - Post locally renders pen strokes as a PNG and adds them to Trending Works. The preview includes sample artists, likes, comments, and follows that persist on the device.
 - Photo import and export use Android's document picker and Android sharing. This build declares no broad storage permission.
 

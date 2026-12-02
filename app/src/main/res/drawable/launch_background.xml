@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/studio_window_background" />
+    <item
+        android:drawable="@drawable/ic_launch_pencil"
+        android:width="180dp"
+        android:height="180dp"
+        android:gravity="center" />
+</layer-list>

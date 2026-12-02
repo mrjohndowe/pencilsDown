@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.PencilsDown.Launch" parent="Theme.PencilsDown">
+        <item name="android:windowSplashScreenBackground">@color/studio_window_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launch_pencil</item>
+    </style>
+</resources>
