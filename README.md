@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.1.
+pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.3.
 
 ## Build and install
 
@@ -25,10 +25,12 @@ On Windows, if Java reports a certificate error and your network certificate is 
 
 ## Drawing and local community
 
-- Draw with a touch or stylus, pick an ink color and brush size, and undo or redo finished strokes. Drafts save on-device and can be reopened from Draw → Drafts. Use New drawing to start another draft.
+- Draw with touch or stylus, or enable Pen only to keep finger touches from making strokes. Choose a ballpoint, fountain pen, graphite pencil, soft pencil, marker, highlighter, fine airbrush, or soft airbrush. The pens, pencils, markers, and airbrushes vary their width with pressure when the stylus and device support it.
+- Pinch to zoom and drag with two fingers to pan. Use + and − above the canvas to change zoom, or tap the zoom percentage to reset it. Open Layers to add, select, hide, reorder, rename, or delete ink layers. Undo, redo, and clear apply to the selected layer.
+- Open Colors on the right to pick an ink color or adjust ink opacity. Close colors hides the submenu. The size slider sets the brush or eraser size. The Eraser removes ink only from the selected layer. Drafts save on-device and can be reopened from Draw → Drafts. Use New drawing to start another draft.
 - Explore includes two coloring pages, two composition templates, a flower video lesson with step-by-step tracing, and a drawing challenge prompt.
-- Import opens Android's document picker. Make sketch converts the reference to a pencil-style grayscale sketch on-device. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
-- Record new ink captures strokes drawn after tapping Record. Stop & make video renders a square H.264 MP4 time-lapse over plain paper. Save MP4 copies it to a user-selected location. Save drawing writes a PNG of the current ink. The recorder receives stroke vectors only. Imported photos, sketch guides, coloring pages, templates, lesson media, and ink drawn before recording are excluded.
+- Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a pencil-style grayscale sketch on-device. Use Sketch line thickness to adjust the generated lines. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
+- Start recording above the canvas captures new ink on visible layers. Stop recording automatically saves a separate H.264 MP4 in Movies/pencilsDown on Android 10 or later. On earlier Android devices the recording is saved in the app. Share video and Save a copy let you send it or copy it to a location you choose. Save drawing writes a PNG of the current ink. The recorder receives stroke vectors only. Imported photos, sketch guides, coloring pages, templates, lesson media, and ink drawn before recording are excluded.
 - Post locally renders pen strokes as a PNG and adds them to Trending Works. The preview includes sample artists, likes, comments, and follows that persist on the device.
 - Photo import and export use Android's document picker and Android sharing. This build declares no broad storage permission.
 
@@ -38,10 +40,35 @@ The Compose screens use `social/SocialRepository.kt` for publishing, feed access
 
 ## Verification
 
-The debug build passed four unit tests. On an Android 17 emulator, the app opened a saved draft after restart, played the bundled lesson, and persisted a local post, like, comment, and follow. Two exported MP4s were decoded to verify that each contained the new ink and left photo and sketch regions paper-colored. Physical phones and older Android versions were outside this test run.
+The debug build passed seven unit tests. On an Android 17 emulator, injected stylus input varied stroke width, finger input left no ink in Pen only mode, and two-finger zoom reached 300%. The eraser exposed the lower layer, imported photo colors stayed unchanged in the tested area, and the thickness slider widened generated sketch lines. Decoding the MP4 confirmed that it contained the newly recorded pen strokes and excluded the sketch guide and earlier ink. On the emulator, the Colors menu saved 50% opacity on strokes, both airbrushes rendered at distinct widths, and two recordings stopped in succession were automatically saved as separate playable files. Physical stylus hardware and older Android versions were outside these test runs.
 
 ## GitHub Actions
 
 The Android build and release workflow runs unit tests and uploads a debug APK and checksum on pull requests and updates to main. To publish a new version, update the app version and changelog in a pull request, merge it, then run the workflow on main with the publish option enabled. GitHub creates the matching tag and prerelease from the tested commit.
 
 The APK is signed with the build runner's debug key. If that key differs from the one on an already installed copy, Android requires uninstalling the old app before installing this build. Uninstalling clears app-local drafts and community data.
+
+
+## Git handoff for 0.1.3
+
+Create the branch android/v0.1.3 from main on GitHub first, then run the following in PowerShell. The helper stages the listed files, commits, pulls the branch with rebase, and pushes the synchronized branch.
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\MrJohnDowe\Documents\Codex\2026-12-01\referenced-chatgpt-conversation-this-is-an\outputs\pencilsDown'
+git fetch origin
+git switch --track origin/android/v0.1.3
+$projectFiles = @(
+    'CHANGELOG.md', 'README.md', 'app/build.gradle.kts',
+    'app/src/main/java/com/pencilsdown/app/DraftStore.kt',
+    'app/src/main/java/com/pencilsdown/app/Drawing.kt',
+    'app/src/main/java/com/pencilsdown/app/InkVideo.kt',
+    'app/src/main/java/com/pencilsdown/app/MainActivity.kt',
+    'app/src/main/res/xml/share_paths.xml'
+)
+& 'B:\htdocs\gitPush.ps1' -ProjectPath (Get-Location).Path -Files $projectFiles -Message 'Add pencilsDown drawing tools v0.1.3'
+
+```
+
+Open a pull request from android/v0.1.3 into main. Merge it after the build passes, then run Android build and release on main with the publish option enabled.
+
+

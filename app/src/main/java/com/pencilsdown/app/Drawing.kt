@@ -4,11 +4,64 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
-data class Dot(val x: Float, val y: Float)
-data class Stroke(val color: Int, val width: Float, val points: List<Dot>)
-data class Draft(val strokes: List<Stroke> = emptyList(), val guide: String = "", val hasPhoto: Boolean = false, val sketch: Boolean = false)
+data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
+const val BASE_LAYER_ID = "ink"
+const val MAX_SKETCH_WEIGHT = 4
+
+enum class BrushTool(val label: String, val scale: Float, val opacity: Int, val pressureSensitive: Boolean, val sprayFalloff: Float? = null) {
+    Ballpoint("Ballpoint", 1f, 255, true),
+    Fountain("Fountain pen", 1.45f, 245, true),
+    Graphite("Graphite pencil", 0.78f, 155, true),
+    SoftPencil("Soft pencil", 1.3f, 130, true),
+    Marker("Marker", 2.65f, 115, true),
+    Highlighter("Highlighter", 4.1f, 72, true),
+    FineAirbrush("Fine airbrush", 2.8f, 140, true, 0.66f),
+    SoftAirbrush("Soft airbrush", 5.5f, 98, true, 0.34f),
+    Eraser("Eraser", 2.8f, 255, false)
+}
+
+data class Stroke(
+    val color: Int,
+    val width: Float,
+    val points: List<Dot>,
+    val layerId: String = BASE_LAYER_ID,
+    val tool: BrushTool = BrushTool.Ballpoint,
+    val opacity: Float = 1f
+)
+data class InkLayer(val id: String, val name: String, val visible: Boolean = true)
+data class Draft(
+    val strokes: List<Stroke> = emptyList(),
+    val guide: String = "",
+    val hasPhoto: Boolean = false,
+    val sketch: Boolean = false,
+    val sketchWeight: Int = 0,
+    val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink"))
+) {
+    fun visibleInk(active: Stroke? = null): List<Stroke> {
+        val grouped = strokes.groupBy { it.layerId }
+        return buildList {
+            for (layer in layers) {
+                if (!layer.visible) continue
+                grouped[layer.id]?.let(::addAll)
+                if (active?.layerId == layer.id) add(active)
+            }
+        }
+    }
+
+    fun recordedInk(from: Int): List<Stroke> {
+        val visibleIds = layers.filter { it.visible }.map { it.id }.toSet()
+        return strokes.drop(from).filter { it.layerId in visibleIds }
+    }
+}
+
 data class Lesson(val title: String, val description: String, val art: String)
 
 val coloring = listOf(
@@ -23,18 +76,73 @@ val followAlong = listOf(Lesson("Draw a flower", "Follow an animated three-step 
 val challenges = listOf(Lesson("Something that grows", "Draw something growing where you live", "challenge"))
 
 fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
+    val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+    var start = 0
+    while (start < strokes.size) {
+        var end = start + 1
+        while (end < strokes.size && strokes[end].layerId == strokes[start].layerId) end++
+        val layer = strokes.subList(start, end)
+        if (layer.any { it.tool == BrushTool.Eraser }) {
+            val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
+            paintStrokes(canvas, layer, size, erase)
+            canvas.restoreToCount(checkpoint)
+        } else {
+            paintStrokes(canvas, layer, size, erase)
+        }
+        start = end
+    }
+}
+
+private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, erase: PorterDuffXfermode) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     for (stroke in strokes) {
         val first = stroke.points.firstOrNull() ?: continue
+        val tool = stroke.tool
+        val width = stroke.width * size * tool.scale
         paint.color = stroke.color
-        paint.strokeWidth = stroke.width * size
-        if (stroke.points.size == 1) {
+        val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
+        if (tool != BrushTool.Eraser && coverage == 0) continue
+        if (tool.sprayFalloff != null) {
+            val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null
+            paintSpray(canvas, stroke, size, width, tool.sprayFalloff)
+            if (checkpoint != null) canvas.restoreToCount(checkpoint)
+            continue
+        }
+        paint.alpha = if (tool == BrushTool.Eraser) 255 else (tool.opacity * stroke.opacity.coerceIn(0f, 1f)).roundToInt()
+        paint.xfermode = if (tool == BrushTool.Eraser) erase else null
+        if (tool.pressureSensitive && stroke.points.any { it.pressure < 1f }) {
+            val path = Path()
+            for ((index, point) in stroke.points.withIndex()) {
+                val half = width * (0.3f + 0.7f * point.pressure.coerceIn(0f, 1f)) / 2f
+                val x = point.x * size
+                val y = point.y * size
+                path.addCircle(x, y, half, Path.Direction.CW)
+                if (index > 0) {
+                    val previous = stroke.points[index - 1]
+                    val px = previous.x * size
+                    val py = previous.y * size
+                    val length = kotlin.math.sqrt((x - px) * (x - px) + (y - py) * (y - py))
+                    if (length == 0f) continue
+                    val previousHalf = width * (0.3f + 0.7f * previous.pressure.coerceIn(0f, 1f)) / 2f
+                    val nx = -(y - py) / length
+                    val ny = (x - px) / length
+                    path.moveTo(px + nx * previousHalf, py + ny * previousHalf)
+                    path.lineTo(px - nx * previousHalf, py - ny * previousHalf)
+                    path.lineTo(x - nx * half, y - ny * half)
+                    path.lineTo(x + nx * half, y + ny * half)
+                    path.close()
+                }
+            }
             paint.style = Paint.Style.FILL
-            canvas.drawCircle(first.x * size, first.y * size, paint.strokeWidth / 2, paint)
+            canvas.drawPath(path, paint)
+        } else if (stroke.points.size == 1) {
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(first.x * size, first.y * size, width / 2, paint)
         } else {
+            paint.strokeWidth = width
             paint.style = Paint.Style.STROKE
             val path = Path().apply {
                 moveTo(first.x * size, first.y * size)
@@ -45,13 +153,47 @@ fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
     }
 }
 
-fun paintGuide(canvas: Canvas, size: Float, guide: String, step: Int, photo: Bitmap?) {
+private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float, falloff: Float) {
+    val color = stroke.color and 0x00ffffff
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(0f, 0f, 1f,
+            intArrayOf(color or (stroke.tool.opacity shl 24), color or ((stroke.tool.opacity / 2) shl 24), color),
+            floatArrayOf(0f, falloff, 1f), Shader.TileMode.CLAMP)
+    }
+    fun stamp(x: Float, y: Float, pressure: Float) {
+        val radius = width * (0.3f + 0.7f * pressure.coerceIn(0f, 1f)) / 2f
+        canvas.save()
+        canvas.translate(x * size, y * size)
+        canvas.scale(radius, radius)
+        canvas.drawCircle(0f, 0f, 1f, paint)
+        canvas.restore()
+    }
+
+    var previous = stroke.points.first()
+    stamp(previous.x, previous.y, previous.pressure)
+    val spacing = maxOf(1f, width / 6)
+    var nextStamp = spacing
+    for (point in stroke.points.drop(1)) {
+        val distance = hypot(point.x - previous.x, point.y - previous.y) * size
+        while (nextStamp <= distance) {
+            val fraction = nextStamp / distance
+            stamp(previous.x + (point.x - previous.x) * fraction,
+                previous.y + (point.y - previous.y) * fraction,
+                previous.pressure + (point.pressure - previous.pressure) * fraction)
+            nextStamp += spacing
+        }
+        nextStamp -= distance
+        previous = point
+    }
+}
+
+fun paintGuide(canvas: Canvas, size: Float, guide: String, step: Int, photo: Bitmap?, photoAlpha: Int = 255) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     if (photo != null) {
         val scale = minOf(size / photo.width, size / photo.height)
         val w = photo.width * scale
         val h = photo.height * scale
-        paint.alpha = 150
+        paint.alpha = photoAlpha
         canvas.drawBitmap(photo, null, RectF((size-w)/2, (size-h)/2, (size+w)/2, (size+h)/2), paint)
     }
     canvas.save()
@@ -110,4 +252,27 @@ fun inkFrame(strokes: List<Stroke>, includedPoints: Int): List<Stroke> {
 
 fun pencilGray(center: Int, blurred: Int): Int =
     if (blurred == 0) 255 else (center * 255 / blurred).coerceIn(0, 255)
+
+
+// Expand darker tones in two passes to thicken lines in the generated sketch.
+fun thickenSketch(tones: IntArray, width: Int, height: Int, radius: Int): IntArray {
+    if (radius <= 0) return tones
+    val horizontal = IntArray(tones.size)
+    val thickened = IntArray(tones.size)
+    for (y in 0 until height) for (x in 0 until width) {
+        var darkest = 255
+        for (column in maxOf(0, x - radius)..minOf(width - 1, x + radius)) {
+            darkest = minOf(darkest, tones[y * width + column])
+        }
+        horizontal[y * width + x] = darkest
+    }
+    for (y in 0 until height) for (x in 0 until width) {
+        var darkest = 255
+        for (row in maxOf(0, y - radius)..minOf(height - 1, y + radius)) {
+            darkest = minOf(darkest, horizontal[row * width + x])
+        }
+        thickened[y * width + x] = darkest
+    }
+    return thickened
+}
 
