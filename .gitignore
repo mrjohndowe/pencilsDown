@@ -1,5 +1,13 @@
-.gradle
+.gradle/
+.kotlin/
+.idea/
+local.properties
 **/build/
+*.iml
+
+
+# Repository Gradle and IDE rules
+.gradle
 !**/src/**/build/
 
 # Ignore Gradle GUI config

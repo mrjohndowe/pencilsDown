@@ -1,0 +1,120 @@
+package com.pencilsdown.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ImageFormat
+import android.media.Image
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import java.io.File
+
+private const val SIZE = 480
+private const val FPS = 24
+const val PAPER = 0xfffaf6eb.toInt()
+
+// Export accepts only stroke data. The editor's guide renderer is outside this path.
+fun exportInkVideo(strokes: List<Stroke>, output: File) {
+    val points = strokes.sumOf { it.points.size }
+    require(points > 0)
+    val movingFrames = (points / 3).coerceIn(FPS, FPS * 25)
+    val totalFrames = movingFrames + FPS
+    val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val pixels = IntArray(SIZE * SIZE)
+    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIZE, SIZE).apply {
+        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+        setInteger(MediaFormat.KEY_BIT_RATE, 1_800_000)
+        setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+    }
+    val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    var muxer: MediaMuxer? = null
+    var track = -1
+    try {
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        codec.start()
+        val writer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        muxer = writer
+        val info = MediaCodec.BufferInfo()
+        var frame = 0
+        var done = false
+        var lastProgress = android.os.SystemClock.elapsedRealtime()
+        while (!done) {
+            if (frame <= totalFrames) {
+                val input = codec.dequeueInputBuffer(5_000)
+                if (input >= 0) {
+                    val pts = frame * 1_000_000L / FPS
+                    if (frame == totalFrames) {
+                        codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    } else {
+                        canvas.drawColor(PAPER)
+                        val count = (points.toLong() * frame / (movingFrames - 1)).coerceAtMost(points.toLong()).toInt()
+                        paintInk(canvas, inkFrame(strokes, count), SIZE.toFloat())
+                        bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
+                        requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels) }
+                        codec.queueInputBuffer(input, 0, SIZE * SIZE * 3 / 2, pts, 0)
+                    }
+                    frame++
+                    lastProgress = android.os.SystemClock.elapsedRealtime()
+                }
+            }
+            when (val index = codec.dequeueOutputBuffer(info, 5_000)) {
+                MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    track = writer.addTrack(codec.outputFormat)
+                    writer.start()
+                    lastProgress = android.os.SystemClock.elapsedRealtime()
+                }
+                else -> if (index >= 0) {
+                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        val data = requireNotNull(codec.getOutputBuffer(index))
+                        data.position(info.offset)
+                        data.limit(info.offset + info.size)
+                        writer.writeSampleData(track, data, info)
+                    }
+                    done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    codec.releaseOutputBuffer(index, false)
+                    lastProgress = android.os.SystemClock.elapsedRealtime()
+                }
+            }
+            check(android.os.SystemClock.elapsedRealtime() - lastProgress < 15_000) { "Video encoder stopped responding." }
+        }
+        check(track >= 0)
+        writer.stop()
+    } finally {
+        try {
+            muxer?.release()
+        } finally {
+            codec.release()
+            bitmap.recycle()
+        }
+    }
+}
+
+private fun writeYuv(image: Image, pixels: IntArray) {
+    check(image.format == ImageFormat.YUV_420_888)
+    val planes = image.planes
+    val lumaRow = ByteArray(SIZE)
+    val luma = planes[0]
+    for (y in 0 until SIZE) {
+        for (x in 0 until SIZE) {
+            val color = pixels[y * SIZE + x]
+            val r = color shr 16 and 255
+            val g = color shr 8 and 255
+            val b = color and 255
+            lumaRow[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
+            if (x % 2 == 0 && y % 2 == 0) {
+                val u = planes[1]
+                val v = planes[2]
+                u.buffer.put(y / 2 * u.rowStride + x / 2 * u.pixelStride,
+                    (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
+                v.buffer.put(y / 2 * v.rowStride + x / 2 * v.pixelStride,
+                    (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
+            }
+        }
+        luma.buffer.position(y * luma.rowStride)
+        luma.buffer.put(lumaRow)
+    }
+}
+
