@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Expanded the paper to nearly the full drawing area and moved drawing commands into compact icon toolbars.
+- Added floating brush sliders and a narrower layer panel with square thumbnails, plus a focus button that hides both panels.
+
 ## 0.1.5
 
 - Added a canvas-first drawing workspace with a top toolbar, a brush control rail, and a row of drawing tools.

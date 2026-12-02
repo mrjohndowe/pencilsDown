@@ -2,14 +2,16 @@ package com.pencilsdown.app
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,7 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -39,7 +43,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -51,6 +54,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
+internal val StudioMat = Color(0xff32343e)
+private val StudioChrome = Color(0xff1f2028)
+
 internal val studioPalette = listOf(
     "Ink" to 0xff23222c.toInt(), "Berry" to 0xffb9486d.toInt(),
     "Ochre" to 0xffad650a.toInt(), "Fern" to 0xff287853.toInt(),
@@ -58,6 +64,10 @@ internal val studioPalette = listOf(
 )
 
 internal enum class StudioGlyph(val path: String) {
+    Drafts("M5 4 H14 L19 9 V20 H5 Z M14 4 V9 H19 M8 13 H16 M8 16 H14"),
+    Focus("M9 4 H4 V9 M15 4 H20 V9 M4 15 V20 H9 M20 15 V20 H15"),
+    ExitFocus("M4 9 H9 V4 M15 4 V9 H20 M9 20 V15 H4 M20 15 H15 V20"),
+    Pen("M5 19 L7 13 L16 4 L20 8 L11 17 Z M13 7 L17 11 M7 13 L11 17"),
     Undo("M9 6 L4 11 L9 16 M4 11 H14 C18 11 20 13 20 18"),
     Redo("M15 6 L20 11 L15 16 M20 11 H10 C6 11 4 13 4 18"),
     Layers("M12 3 L21 8 L12 13 L3 8 Z M3 12 L12 17 L21 12 M3 16 L12 21 L21 16"),
@@ -71,7 +81,6 @@ internal enum class StudioGlyph(val path: String) {
     Community("M4 5 H20 V16 H13 L8 20 V16 H4 Z M8 10 H16 M8 13 H13"),
     Settings("M5 5 V19 M12 5 V19 M19 5 V19 M3 9 H7 M10 15 H14 M17 10 H21"),
     Add("M12 5 V19 M5 12 H19"),
-    Minus("M5 12 H19"),
     Close("M6 6 L18 18 M18 6 L6 18"),
     Eye("M3 12 C7 5 17 5 21 12 C17 19 7 19 3 12 Z M12 9 A3 3 0 1 1 11.99 9 Z"),
     EyeOff("M3 12 C5 9 7 8 9 7.5 M13 7 C16 7 19 9 21 12 C20 14 18 15 17 15.5 M14 17 C10 18 6 16 3 12 M4 4 L20 20"),
@@ -81,11 +90,11 @@ internal enum class StudioGlyph(val path: String) {
 }
 
 @Composable
-internal fun StudioIcon(glyph: StudioGlyph, label: String? = null) {
+internal fun StudioIcon(glyph: StudioGlyph, label: String? = null, iconSize: Dp = 22.dp) {
     val path = remember(glyph) { PathParser().parsePathString(glyph.path).toPath() }
     val color = LocalContentColor.current
     val description = if (label == null) Modifier else Modifier.semantics { contentDescription = label }
-    Canvas(Modifier.size(22.dp).then(description)) {
+    Canvas(Modifier.size(iconSize).then(description)) {
         scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {
             drawPath(path, color,
                 style = androidx.compose.ui.graphics.drawscope.Stroke(1.7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -96,14 +105,16 @@ internal fun StudioIcon(glyph: StudioGlyph, label: String? = null) {
 @Composable
 internal fun StudioIconButton(
     glyph: StudioGlyph, label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, active: Boolean = false
+    enabled: Boolean = true, active: Boolean = false, iconSize: Dp = 22.dp
 ) {
     val colors = MaterialTheme.colorScheme
+    val tint = LocalContentColor.current
     IconButton(onClick = onClick, modifier = modifier, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(
-        containerColor = if (active) colors.primaryContainer else Color.Transparent,
-        contentColor = if (active) colors.onPrimaryContainer else colors.onSurface
+        containerColor = if (active) colors.primary.copy(alpha = 0.16f) else Color.Transparent,
+        contentColor = if (active) colors.primary else tint,
+        disabledContentColor = tint.copy(alpha = 0.38f)
     )) {
-        StudioIcon(glyph, label)
+        StudioIcon(glyph, label, iconSize)
     }
 }
 
@@ -135,71 +146,43 @@ internal fun StudioMenuItem(
 }
 
 @Composable
+internal fun StudioCommandStrip(buttonCount: Int, content: @Composable RowScope.() -> Unit) {
+    Surface(color = StudioChrome) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = maxOf(maxWidth, (buttonCount * 48).dp)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()).width(width).heightIn(min = 50.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
 internal fun StudioHeader(
-    canUndo: Boolean, canRedo: Boolean, layersOpen: Boolean,
-    undo: () -> Unit, redo: () -> Unit, toggleLayers: () -> Unit,
+    canUndo: Boolean, canRedo: Boolean, canOpenDrafts: Boolean, layersOpen: Boolean, focused: Boolean,
+    openDrafts: () -> Unit, undo: () -> Unit, redo: () -> Unit,
+    toggleLayers: () -> Unit, toggleFocus: () -> Unit,
     options: @Composable (close: () -> Unit) -> Unit
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                Text("pencilsDown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+    StudioCommandStrip(buttonCount = 6) {
+        StudioIconButton(StudioGlyph.Drafts, "Drafts", openDrafts, enabled = canOpenDrafts)
+        StudioIconButton(StudioGlyph.Undo, "Undo", undo, enabled = canUndo)
+        StudioIconButton(StudioGlyph.Redo, "Redo", redo, enabled = canRedo)
+        StudioIconButton(StudioGlyph.Layers, if (layersOpen) "Hide layers" else "Show layers",
+            toggleLayers, active = layersOpen)
+        StudioIconButton(if (focused) StudioGlyph.ExitFocus else StudioGlyph.Focus,
+            if (focused) "Show tool panels" else "Focus canvas", toggleFocus, active = focused)
+        StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.More, "Drawing options", open) }) { close ->
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                Text("pencilsDown", style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium)
             }
-            StudioIconButton(StudioGlyph.Undo, "Undo", undo, enabled = canUndo)
-            StudioIconButton(StudioGlyph.Redo, "Redo", redo, enabled = canRedo)
-            StudioIconButton(StudioGlyph.Layers, if (layersOpen) "Hide layers" else "Show layers",
-                toggleLayers, active = layersOpen)
-            StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.More, "Drawing options", open) },
-                content = options)
-        }
-    }
-}
-
-@Composable
-internal fun StudioToolButton(glyph: StudioGlyph, label: String, action: () -> Unit,
-    modifier: Modifier = Modifier, active: Boolean = false, enabled: Boolean = true, accessibleLabel: String = label) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier.heightIn(min = 54.dp).semantics {
-            role = Role.Button
-            selected = active
-            if (accessibleLabel != label) contentDescription = accessibleLabel
-        },
-        onClick = action,
-        enabled = enabled,
-        color = if (active) colors.primaryContainer else Color.Transparent,
-        contentColor = when {
-            !enabled -> colors.onSurface.copy(alpha = 0.38f)
-            active -> colors.onPrimaryContainer
-            else -> colors.onSurface
-        },
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Column(Modifier.padding(horizontal = 3.dp, vertical = 7.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-            StudioIcon(glyph)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-internal fun StudioBackdrop(modifier: Modifier = Modifier) {
-    val dot = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    Canvas(modifier.background(Color(0xff101119))) {
-        val interval = 18.dp.toPx()
-        var y = interval / 2
-        while (y < size.height) {
-            var x = interval / 2
-            while (x < size.width) {
-                drawCircle(dot, radius = 0.65.dp.toPx(), center = Offset(x, y))
-                x += interval
-            }
-            y += interval
+            HorizontalDivider()
+            options(close)
         }
     }
 }
@@ -207,6 +190,7 @@ internal fun StudioBackdrop(modifier: Modifier = Modifier) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RailSlider(state: SliderState, height: Dp, label: String) {
+    val accent = MaterialTheme.colorScheme.primary
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Slider(
             state = state,
@@ -219,7 +203,23 @@ private fun RailSlider(state: SliderState, height: Dp, label: String) {
                         }
                     }
                 }
-                .semantics { contentDescription = label }
+                .semantics { contentDescription = label },
+            thumb = {
+                Box(Modifier.size(width = 11.dp, height = 25.dp)
+                    .background(Color(0xffe4e4ee), RoundedCornerShape(4.dp)))
+            },
+            track = { position ->
+                val range = position.valueRange
+                val fraction = ((position.value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f)
+                Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+                    val radius = CornerRadius(size.height / 2)
+                    drawRoundRect(Color(0xff252733), cornerRadius = radius)
+                    if (fraction > 0f) {
+                        drawRoundRect(accent.copy(alpha = 0.72f),
+                            size = Size(size.width * fraction, size.height), cornerRadius = radius)
+                    }
+                }
+            }
         )
     }
 }
@@ -230,27 +230,27 @@ internal fun BrushControls(
     size: SliderState, opacity: SliderState, ink: Int, availableHeight: Dp, setInk: (Int) -> Unit,
     hide: () -> Unit, modifier: Modifier = Modifier
 ) {
-    val sliderHeight = ((availableHeight - 149.dp) / 2).coerceIn(48.dp, 128.dp)
+    val sliderHeight = ((availableHeight - 133.dp) / 2).coerceIn(48.dp, 132.dp)
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier.width(64.dp).heightIn(max = availableHeight),
-        shape = RoundedCornerShape(18.dp), color = colors.surfaceContainer,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.62f))
+        modifier = modifier.width(48.dp).heightIn(max = availableHeight),
+        shape = RoundedCornerShape(12.dp), color = Color(0xff434651),
+        shadowElevation = 5.dp, border = BorderStroke(1.dp, Color(0xff555967))
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            StudioIconButton(StudioGlyph.Settings, "Hide brush controls", hide)
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(top = 9.dp, bottom = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text("Size", style = MaterialTheme.typography.labelSmall)
             RailSlider(size, sliderHeight, "Brush size")
             Text("Opacity", style = MaterialTheme.typography.labelSmall)
             RailSlider(opacity, sliderHeight, "Ink opacity")
-            Text("${(opacity.value * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
             StudioPopup(anchor = { open ->
                 IconButton(onClick = open, modifier = Modifier.semantics {
                     contentDescription = "Ink color"
                     stateDescription = studioPalette.firstOrNull { it.second == ink }?.first.orEmpty()
                 }) {
-                    Surface(Modifier.size(29.dp), shape = CircleShape, color = Color(ink),
+                    Surface(Modifier.size(26.dp), shape = CircleShape, color = Color(ink),
                         border = BorderStroke(2.dp, colors.primary)) {}
                 }
             }) { close ->
@@ -263,6 +263,7 @@ internal fun BrushControls(
                     )
                 }
             }
+            StudioIconButton(StudioGlyph.Close, "Hide brush controls", hide, iconSize = 19.dp)
         }
     }
 }
@@ -275,27 +276,24 @@ internal fun LayerPanel(
     move: (InkLayer, Int) -> Unit, rename: (InkLayer) -> Unit, delete: (InkLayer) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = MaterialTheme.colorScheme
     val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy { it.layerId } }
     val order = remember(draft.layers) { draft.layers.asReversed() }
     val editable = !busy && !recording
     Surface(
-        modifier = modifier.width(176.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = colors.surfaceContainer,
-        shadowElevation = 9.dp,
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        modifier = modifier.width(100.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = StudioChrome,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, Color(0xff424550))
     ) {
-        Column(Modifier.padding(bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 3.dp),
+        Column(Modifier.padding(bottom = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("Layers", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 StudioIconButton(StudioGlyph.Add, "Add layer", add, enabled = !busy)
-                StudioIconButton(StudioGlyph.Close, "Hide layers panel", close)
+                StudioIconButton(StudioGlyph.Close, "Hide layers panel", close, iconSize = 18.dp)
             }
-            LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 7.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(Modifier.weight(1f, fill = false).padding(horizontal = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 itemsIndexed(order, key = { _, layer -> layer.id }) { index, layer ->
                     LayerTile(
                         layer = layer,
@@ -318,43 +316,57 @@ internal fun LayerPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LayerTile(
     layer: InkLayer, ink: List<Stroke>, active: Boolean, select: () -> Unit, editable: Boolean,
     toggleVisibility: () -> Unit, toggleLock: () -> Unit, options: @Composable (dismiss: () -> Unit) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(13.dp),
-        color = if (active) colors.primary.copy(alpha = 0.10f) else colors.surface,
-        border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
-    ) {
-        Column {
-            Row(Modifier.fillMaxWidth().heightIn(min = 49.dp)
-                .semantics { selected = active }
-                .clickable(role = Role.RadioButton, onClickLabel = "Select ${layer.name}", onClick = select)
-                .padding(start = 8.dp, end = 5.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Canvas(Modifier.size(34.dp).clip(RoundedCornerShape(7.dp))
-                    .background(Color(PAPER).copy(alpha = if (layer.visible) 1f else 0.35f))) {
+    val paper = if (layer.visible) Color(0xffeeeae0) else Color(0xffa9a7b2)
+    StudioPopup(anchor = { open ->
+        Surface(
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+            shape = RoundedCornerShape(9.dp),
+            color = paper, contentColor = Color(0xff252630),
+            border = BorderStroke(if (active) 2.dp else 1.dp, if (active) colors.primary else Color(0xff6a6c77))
+        ) {
+            Box {
+                Canvas(Modifier.matchParentSize().padding(3.dp)) {
                     paintInk(drawContext.canvas.nativeCanvas, ink, size.width)
                 }
-                Text(layer.name, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                StudioIconButton(if (layer.visible) StudioGlyph.Eye else StudioGlyph.EyeOff,
+                Box(Modifier.matchParentSize()
+                    .combinedClickable(
+                        role = Role.RadioButton,
+                        onClickLabel = "Select ${layer.name}", onClick = select,
+                        onLongClickLabel = "Layer options", onLongClick = open
+                    )
+                    .semantics {
+                        contentDescription = layer.name
+                        selected = active
+                    })
+                StudioIconButton(
+                    if (layer.visible) StudioGlyph.Eye else StudioGlyph.EyeOff,
                     if (layer.visible) "Hide ${layer.name}" else "Show ${layer.name}",
-                    toggleVisibility, enabled = editable, active = !layer.visible)
-                StudioIconButton(if (layer.locked) StudioGlyph.Lock else StudioGlyph.Unlock,
+                    toggleVisibility, modifier = Modifier.align(Alignment.TopEnd).size(44.dp),
+                    enabled = editable, iconSize = 17.dp
+                )
+                StudioIconButton(
+                    if (layer.locked) StudioGlyph.Lock else StudioGlyph.Unlock,
                     if (layer.locked) "Unlock ${layer.name}" else "Lock ${layer.name}",
-                    toggleLock, enabled = editable, active = layer.locked)
-                StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.More, "${layer.name} options", open) },
-                    content = options)
+                    toggleLock, modifier = Modifier.align(Alignment.BottomEnd).size(44.dp),
+                    enabled = editable, iconSize = 17.dp
+                )
+                Text(
+                    layer.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 6.dp, end = 36.dp)
+                        .background(paper.copy(alpha = 0.90f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                )
             }
         }
-    }
+    }, content = options)
 }
 
 @Composable
@@ -362,6 +374,7 @@ internal fun DrawingPad(
     modifier: Modifier,
     draft: Draft, active: Stroke?, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, opacity: Float, busy: Boolean,
+    recording: Boolean, focused: Boolean,
     onActive: (Stroke?) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val update by rememberUpdatedState(onActive)
@@ -381,110 +394,109 @@ internal fun DrawingPad(
         zoom = next
     }
 
-    Column(modifier) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth, maxHeight)
-            val shape = RoundedCornerShape(12.dp)
-            if (side > 0.dp) {
-                Canvas(Modifier.size(side).shadow(6.dp, shape).clip(shape).background(Color(PAPER))
-                    .semantics { contentDescription = "Drawing canvas" }
-                    .onSizeChanged { edge = it.width }
-                    .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown()
-                            down.consume()
-                            fun isStylus(change: PointerInputChange) =
-                                change.type == PointerType.Stylus || change.type == PointerType.Eraser
-                            fun dot(change: PointerInputChange): Dot {
-                                val position = change.position
-                                val pressure = if (isStylus(change)) change.pressure.coerceIn(0f, 1f) else 1f
-                                return Dot(
-                                    ((position.x / size.width - panX) / zoom).coerceIn(0f, 1f),
-                                    ((position.y / size.height - panY) / zoom).coerceIn(0f, 1f),
-                                    pressure
-                                )
-                            }
-                            var driver = down.id.takeIf { enabled && (!penOnly || isStylus(down)) }
-                            val points = mutableListOf<Dot>()
-                            if (driver != null) {
-                                points.add(dot(down))
-                                update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
-                            }
-                            var pinch = false
-                            try {
-                                do {
-                                    val event = awaitPointerEvent()
-                                    if (penOnly && driver == null && enabled) {
-                                        val pen = event.changes.firstOrNull { it.pressed && isStylus(it) }
-                                        if (pen != null) {
-                                            driver = pen.id
-                                            points.add(dot(pen))
-                                        }
-                                    }
-                                    if (event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)) {
-                                        if (!pinch) update(null)
-                                        pinch = true
-                                        driver = null
-                                        points.clear()
-                                        val center = event.calculateCentroid(useCurrent = false)
-                                        if (center != Offset.Unspecified) transform(zoom * event.calculateZoom(), center, event.calculatePan())
-                                    }
-                                    val change = event.changes.firstOrNull { it.id == driver }
-                                    if (change != null) {
-                                        if (change.isConsumed) break
-                                        if (change.pressed) {
-                                            val next = dot(change)
-                                            if (next != points.last()) points.add(next)
-                                            update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
-                                        } else {
-                                            val finalDot = dot(change).copy(pressure = points.last().pressure)
-                                            if (finalDot != points.last()) points.add(finalDot)
-                                            complete(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
-                                            update(null)
-                                            points.clear()
-                                            driver = null
-                                        }
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                } while (event.changes.any { it.pressed })
-                            } finally {
-                                update(null)
-                            }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val side = (minOf(maxWidth, maxHeight) - 8.dp).coerceAtLeast(0.dp)
+        val shape = RoundedCornerShape(5.dp)
+        if (side > 0.dp) {
+            Canvas(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
+                .semantics { contentDescription = "Drawing canvas" }
+                .onSizeChanged { edge = it.width }
+                .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        fun isStylus(change: PointerInputChange) =
+                            change.type == PointerType.Stylus || change.type == PointerType.Eraser
+                        fun dot(change: PointerInputChange): Dot {
+                            val position = change.position
+                            val pressure = if (isStylus(change)) change.pressure.coerceIn(0f, 1f) else 1f
+                            return Dot(
+                                ((position.x / size.width - panX) / zoom).coerceIn(0f, 1f),
+                                ((position.y / size.height - panY) / zoom).coerceIn(0f, 1f),
+                                pressure
+                            )
                         }
-                    }) {
-                    val canvas = drawContext.canvas.nativeCanvas
-                    canvas.save()
-                    canvas.translate(panX * size.width, panY * size.height)
-                    canvas.scale(zoom, zoom)
-                    paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
-                    paintInk(canvas, draft.visibleInk(active), size.width)
-                    canvas.restore()
-                }
-
+                        var driver = down.id.takeIf { enabled && (!penOnly || isStylus(down)) }
+                        val points = mutableListOf<Dot>()
+                        if (driver != null) {
+                            points.add(dot(down))
+                            update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
+                        }
+                        var pinch = false
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                if (penOnly && driver == null && enabled) {
+                                    val pen = event.changes.firstOrNull { it.pressed && isStylus(it) }
+                                    if (pen != null) {
+                                        driver = pen.id
+                                        points.add(dot(pen))
+                                    }
+                                }
+                                if (event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)) {
+                                    if (!pinch) update(null)
+                                    pinch = true
+                                    driver = null
+                                    points.clear()
+                                    val center = event.calculateCentroid(useCurrent = false)
+                                    if (center != Offset.Unspecified) transform(zoom * event.calculateZoom(), center, event.calculatePan())
+                                }
+                                val change = event.changes.firstOrNull { it.id == driver }
+                                if (change != null) {
+                                    if (change.isConsumed) break
+                                    if (change.pressed) {
+                                        val next = dot(change)
+                                        if (next != points.last()) points.add(next)
+                                        update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
+                                    } else {
+                                        val finalDot = dot(change).copy(pressure = points.last().pressure)
+                                        if (finalDot != points.last()) points.add(finalDot)
+                                        complete(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
+                                        update(null)
+                                        points.clear()
+                                        driver = null
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                            } while (event.changes.any { it.pressed })
+                        } finally {
+                            update(null)
+                        }
+                    }
+                }) {
+                val canvas = drawContext.canvas.nativeCanvas
+                canvas.save()
+                canvas.translate(panX * size.width, panY * size.height)
+                canvas.scale(zoom, zoom)
+                paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
+                paintInk(canvas, draft.visibleInk(active), size.width)
+                canvas.restore()
             }
         }
-        val layerStatus = when {
+        val status = when {
             busy -> "Working…"
+            recording -> "Recording"
             !layer.visible -> "Hidden layer"
             layer.locked -> "Locked layer"
-            else -> tool.label
+            else -> null
         }
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(layer.name, style = MaterialTheme.typography.labelMedium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-                Text(layerStatus, style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (status != null) {
+            Surface(Modifier.align(Alignment.BottomStart).padding(8.dp),
+                shape = RoundedCornerShape(8.dp), color = StudioChrome) {
+                Text(status, Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium)
             }
-            StudioIconButton(StudioGlyph.Minus, "Zoom out", enabled = zoom > 1f,
-                onClick = { transform(zoom / 1.5f, Offset(edge / 2f, edge / 2f)) })
-            TextButton(onClick = { zoom = 1f; panX = 0f; panY = 0f },
-                modifier = Modifier.semantics { contentDescription = "Reset zoom" },
-                contentPadding = PaddingValues(horizontal = 5.dp)) {
-                Text("${(zoom * 100).roundToInt()}%", maxLines = 1)
+        }
+        if (!focused) {
+            StudioPopup(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp), anchor = { open ->
+                TextButton(onClick = open, modifier = Modifier.semantics { contentDescription = "Canvas zoom" }) {
+                    Text("${(zoom * 100).roundToInt()}%")
+                }
+            }) { close ->
+                StudioMenuItem("Zoom in", close, zoom < 6f) { transform(zoom * 1.5f, Offset(edge / 2f, edge / 2f)) }
+                StudioMenuItem("Zoom out", close, zoom > 1f) { transform(zoom / 1.5f, Offset(edge / 2f, edge / 2f)) }
+                StudioMenuItem("Reset zoom", close, zoom != 1f) { zoom = 1f; panX = 0f; panY = 0f }
             }
-            StudioIconButton(StudioGlyph.Add, "Zoom in", enabled = zoom < 6f,
-                onClick = { transform(zoom * 1.5f, Offset(edge / 2f, edge / 2f)) })
         }
     }
 }
