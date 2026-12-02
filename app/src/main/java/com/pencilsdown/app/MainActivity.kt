@@ -103,6 +103,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var width by rememberSaveable { mutableFloatStateOf(0.009f) }
     var tool by rememberSaveable { mutableStateOf(BrushTool.Ballpoint) }
+    var brushMenu by remember { mutableStateOf(false) }
+    var opacity by rememberSaveable { mutableFloatStateOf(1f) }
     var penOnly by rememberSaveable { mutableStateOf(false) }
     var color by rememberSaveable { mutableIntStateOf(palette[0].second) }
     var active by remember { mutableStateOf<Stroke?>(null) }
@@ -117,7 +119,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var sketchWeight by remember { mutableIntStateOf(draft.sketchWeight) }
     var recordFrom by rememberSaveable { mutableIntStateOf(-1) }
     var busy by remember { mutableStateOf(false) }
-    var video by remember { mutableStateOf<File?>(null) }
+    var video by rememberSaveable { mutableStateOf<String?>(null) }
     var captionDialog by remember { mutableStateOf(false) }
     var showingDrafts by rememberSaveable { mutableStateOf(false) }
     var lessonVideo by rememberSaveable { mutableStateOf(false) }
@@ -194,7 +196,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         if (uri != null && source != null) operation("Video saved") {
             withContext(Dispatchers.IO) {
                 requireNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
-                    source.inputStream().use { it.copyTo(output) }
+                    requireNotNull(context.contentResolver.openInputStream(android.net.Uri.parse(source))).use {
+                        it.copyTo(output)
+                    }
                 }
             }
         }
@@ -231,22 +235,27 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     fun stopRecording() {
         val captured = draft.recordedInk(recordFrom.coerceAtLeast(0))
         val layerOrder = draft.layers.map { it.id }
-        recordFrom = -1
         if (captured.isEmpty()) {
+            recordFrom = -1
             notify("Draw a stroke while recording to make a video.")
             return
         }
-        operation("Drawing video ready") {
+        val savedMessage = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            "Time-lapse saved to Movies/pencilsDown"
+        } else {
+            "Time-lapse saved in pencilsDown"
+        }
+        operation(savedMessage) {
             video = withContext(Dispatchers.IO) {
                 val output = File.createTempFile("drawing-", ".mp4", exports(context))
                 try {
                     exportInkVideo(captured, output, layerOrder)
-                    output
-                } catch (error: Exception) {
+                    saveInkRecording(context, output).toString()
+                } finally {
                     output.delete()
-                    throw error
                 }
             }
+            recordFrom = -1
         }
     }
 
@@ -279,19 +288,31 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                             style = MaterialTheme.typography.titleMedium)
                         Button(enabled = !busy, onClick = {
                             if (recordFrom < 0) recordFrom = draft.strokes.size else stopRecording()
-                        }) { Text(if (recordFrom < 0) "Record" else "Stop recording") }
+                        }) { Text(if (recordFrom < 0) "Start recording" else "Stop recording") }
                     }
                     ActionRow {
                         FilterChip(selected = penOnly, onClick = { penOnly = !penOnly }, label = { Text("Pen only") })
                         FilterChip(selected = tool == BrushTool.Eraser, onClick = { tool = BrushTool.Eraser },
                             label = { Text("Eraser") })
-                        for (choice in BrushTool.entries.filterNot { it == BrushTool.Eraser }) {
-                            FilterChip(selected = tool == choice, onClick = { tool = choice }, label = { Text(choice.label) })
+                        Box {
+                            TextButton(onClick = { brushMenu = !brushMenu }) {
+                                Text(if (tool == BrushTool.Eraser) "Brushes" else "Brushes · ${tool.label}")
+                            }
+                            DropdownMenu(expanded = brushMenu, onDismissRequest = { brushMenu = false }) {
+                                for (choice in BrushTool.entries) {
+                                    if (choice == BrushTool.Eraser) continue
+                                    DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                                        tool = choice
+                                        brushMenu = false
+                                    }, trailingIcon = { if (choice == tool) Text("✓") })
+                                }
+                            }
                         }
                     }
                     DrawingPad(draft, active, if (lesson) step else 3,
                         if (draft.sketch) sketch else photo, color, width, !busy && selectedLayer.visible,
-                        layer = selectedLayer, tool = tool, penOnly = penOnly, selectColor = { color = it },
+                        layer = selectedLayer, tool = tool, penOnly = penOnly,
+                        opacity = opacity, selectOpacity = { opacity = it }, selectColor = { color = it },
                         openLayers = { showLayers = true },
                         onActive = { active = it },
                         onStroke = { if (save(draft.copy(strokes = draft.strokes + it))) redo = emptyList() })
@@ -299,9 +320,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     if (video != null) {
                         ActionRow {
                             OutlinedButton(enabled = !busy, onClick = {
-                                operation { share(context, requireNotNull(video), "video/mp4") }
+                                operation { share(context, android.net.Uri.parse(requireNotNull(video)), "video/mp4") }
                             }) { Text("Share video") }
-                            OutlinedButton(enabled = !busy, onClick = { download.launch("pencilsDown-drawing.mp4") }) { Text("Save MP4") }
+                            OutlinedButton(enabled = !busy, onClick = { download.launch("pencilsDown-drawing.mp4") }) { Text("Save a copy") }
                         }
                     }
                     ActionRow {
@@ -508,7 +529,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
 @Composable
 private fun DrawingPad(
     draft: Draft, active: Stroke?, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
-    layer: InkLayer, tool: BrushTool, penOnly: Boolean, selectColor: (Int) -> Unit, openLayers: () -> Unit, onActive: (Stroke?) -> Unit, onStroke: (Stroke) -> Unit
+    layer: InkLayer, tool: BrushTool, penOnly: Boolean, opacity: Float, selectOpacity: (Float) -> Unit,
+    selectColor: (Int) -> Unit, openLayers: () -> Unit, onActive: (Stroke?) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val update by rememberUpdatedState(onActive)
     val complete by rememberUpdatedState(onStroke)
@@ -548,14 +570,20 @@ private fun DrawingPad(
                     Spacer(Modifier.width(6.dp))
                     Text("Colors")
                 }
-                DropdownMenu(expanded = colorsOpen, onDismissRequest = { colorsOpen = false }) {
+                DropdownMenu(expanded = colorsOpen, onDismissRequest = { colorsOpen = false }, modifier = Modifier.width(220.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        Text("Ink opacity ${(opacity * 100).roundToInt()}%")
+                        Slider(value = opacity, onValueChange = selectOpacity,
+                            modifier = Modifier.semantics { contentDescription = "Ink opacity" })
+                    }
                     for ((name, value) in palette) {
                         DropdownMenuItem(
                             text = { Text(if (ink == value) "$name ✓" else name) },
                             leadingIcon = { Box(Modifier.size(20.dp).background(Color(value), CircleShape)) },
-                            onClick = { selectColor(value); colorsOpen = false }
+                            onClick = { selectColor(value) }
                         )
                     }
+                    DropdownMenuItem(text = { Text("Close colors") }, onClick = { colorsOpen = false })
                 }
             }
         }
@@ -563,7 +591,7 @@ private fun DrawingPad(
     Canvas(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(18.dp))
         .background(Color(PAPER)).semantics { contentDescription = "Drawing canvas" }
         .onSizeChanged { edge = it.width }
-        .pointerInput(ink, brush, enabled, layer.id, tool, penOnly) {
+        .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 down.consume()
@@ -582,7 +610,7 @@ private fun DrawingPad(
                 val points = mutableListOf<Dot>()
                 if (driver != null) {
                     points.add(dot(down))
-                    update(Stroke(ink, brush, points.toList(), layer.id, tool))
+                    update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
                 }
                 var pinch = false
                 try {
@@ -609,11 +637,11 @@ private fun DrawingPad(
                             if (change.pressed) {
                                 val next = dot(change)
                                 if (next != points.last()) points.add(next)
-                                update(Stroke(ink, brush, points.toList(), layer.id, tool))
+                                update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
                             } else {
                                 val finalDot = dot(change).copy(pressure = points.last().pressure)
                                 if (finalDot != points.last()) points.add(finalDot)
-                                complete(Stroke(ink, brush, points.toList(), layer.id, tool))
+                                complete(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
                                 update(null)
                                 points.clear()
                                 driver = null
@@ -752,6 +780,10 @@ private fun exports(context: Context) = File(context.cacheDir, "exports").apply 
 
 private fun share(context: Context, file: File, type: String) {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
+    share(context, uri, type)
+}
+
+private fun share(context: Context, uri: android.net.Uri, type: String) {
     val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(send, null))

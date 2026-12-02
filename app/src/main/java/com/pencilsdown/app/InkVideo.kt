@@ -1,5 +1,7 @@
 package com.pencilsdown.app
 
+import android.content.ContentValues
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ImageFormat
@@ -8,6 +10,11 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import java.io.File
 
 private const val SIZE = 480
@@ -120,3 +127,40 @@ private fun writeYuv(image: Image, pixels: IntArray) {
     }
 }
 
+
+fun saveInkRecording(context: Context, source: File): Uri {
+    val name = "pencilsDown-time-lapse-${System.currentTimeMillis()}.mp4"
+    if (Build.VERSION.SDK_INT < 29) {
+        val folder = File(context.filesDir, "recordings").apply { mkdirs() }
+        val output = File(folder, name)
+        try {
+            source.copyTo(output)
+            return FileProvider.getUriForFile(context, "${context.packageName}.exports", output)
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        }
+    }
+
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.Video.Media.DISPLAY_NAME, name)
+        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/pencilsDown")
+        put(MediaStore.Video.Media.IS_PENDING, 1)
+    }
+    val uri = requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) {
+        "Couldn't create the video in Movies."
+    }
+    try {
+        requireNotNull(resolver.openOutputStream(uri)).use { output ->
+            source.inputStream().use { it.copyTo(output) }
+        }
+        val published = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+        check(resolver.update(uri, published, null, null) == 1) { "Couldn't finish saving the video." }
+        return uri
+    } catch (error: Exception) {
+        runCatching { resolver.delete(uri, null, null) }
+        throw error
+    }
+}
