@@ -7,17 +7,24 @@ import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
 const val BASE_LAYER_ID = "ink"
 const val MAX_SKETCH_WEIGHT = 4
 
-enum class BrushTool(val label: String, val scale: Float, val opacity: Int, val pressureSensitive: Boolean) {
+enum class BrushTool(val label: String, val scale: Float, val opacity: Int, val pressureSensitive: Boolean, val sprayFalloff: Float? = null) {
     Ballpoint("Ballpoint", 1f, 255, true),
     Fountain("Fountain pen", 1.45f, 245, true),
     Graphite("Graphite pencil", 0.78f, 155, true),
     SoftPencil("Soft pencil", 1.3f, 130, true),
     Marker("Marker", 2.65f, 115, true),
+    Highlighter("Highlighter", 4.1f, 72, true),
+    FineAirbrush("Fine airbrush", 2.8f, 140, true, 0.66f),
+    SoftAirbrush("Soft airbrush", 5.5f, 98, true, 0.34f),
     Eraser("Eraser", 2.8f, 255, false)
 }
 
@@ -26,7 +33,8 @@ data class Stroke(
     val width: Float,
     val points: List<Dot>,
     val layerId: String = BASE_LAYER_ID,
-    val tool: BrushTool = BrushTool.Ballpoint
+    val tool: BrushTool = BrushTool.Ballpoint,
+    val opacity: Float = 1f
 )
 data class InkLayer(val id: String, val name: String, val visible: Boolean = true)
 data class Draft(
@@ -95,7 +103,15 @@ private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, era
         val tool = stroke.tool
         val width = stroke.width * size * tool.scale
         paint.color = stroke.color
-        paint.alpha = tool.opacity
+        val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
+        if (tool != BrushTool.Eraser && coverage == 0) continue
+        if (tool.sprayFalloff != null) {
+            val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null
+            paintSpray(canvas, stroke, size, width, tool.sprayFalloff)
+            if (checkpoint != null) canvas.restoreToCount(checkpoint)
+            continue
+        }
+        paint.alpha = if (tool == BrushTool.Eraser) 255 else (tool.opacity * stroke.opacity.coerceIn(0f, 1f)).roundToInt()
         paint.xfermode = if (tool == BrushTool.Eraser) erase else null
         if (tool.pressureSensitive && stroke.points.any { it.pressure < 1f }) {
             val path = Path()
@@ -134,6 +150,40 @@ private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, era
             }
             canvas.drawPath(path, paint)
         }
+    }
+}
+
+private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float, falloff: Float) {
+    val color = stroke.color and 0x00ffffff
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(0f, 0f, 1f,
+            intArrayOf(color or (stroke.tool.opacity shl 24), color or ((stroke.tool.opacity / 2) shl 24), color),
+            floatArrayOf(0f, falloff, 1f), Shader.TileMode.CLAMP)
+    }
+    fun stamp(x: Float, y: Float, pressure: Float) {
+        val radius = width * (0.3f + 0.7f * pressure.coerceIn(0f, 1f)) / 2f
+        canvas.save()
+        canvas.translate(x * size, y * size)
+        canvas.scale(radius, radius)
+        canvas.drawCircle(0f, 0f, 1f, paint)
+        canvas.restore()
+    }
+
+    var previous = stroke.points.first()
+    stamp(previous.x, previous.y, previous.pressure)
+    val spacing = maxOf(1f, width / 6)
+    var nextStamp = spacing
+    for (point in stroke.points.drop(1)) {
+        val distance = hypot(point.x - previous.x, point.y - previous.y) * size
+        while (nextStamp <= distance) {
+            val fraction = nextStamp / distance
+            stamp(previous.x + (point.x - previous.x) * fraction,
+                previous.y + (point.y - previous.y) * fraction,
+                previous.pressure + (point.pressure - previous.pressure) * fraction)
+            nextStamp += spacing
+        }
+        nextStamp -= distance
+        previous = point
     }
 }
 

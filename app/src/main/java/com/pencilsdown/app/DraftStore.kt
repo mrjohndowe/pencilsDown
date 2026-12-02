@@ -24,7 +24,8 @@ class DraftStore(directory: File) {
                         Dot(point.getDouble("x").toFloat(), point.getDouble("y").toFloat(),
                             point.optDouble("pressure", 1.0).toFloat().coerceIn(0f, 1f))
                     }, stroke.optString("layer", BASE_LAYER_ID),
-                    BrushTool.entries.firstOrNull { it.name == stroke.optString("tool") } ?: BrushTool.Ballpoint)
+                    BrushTool.entries.firstOrNull { it.name == stroke.optString("tool") } ?: BrushTool.Ballpoint,
+                    stroke.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f))
             },
             guide = json.optString("guide"),
             hasPhoto = json.optBoolean("photo"),
@@ -44,7 +45,8 @@ class DraftStore(directory: File) {
                 points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()).put("pressure", point.pressure.toDouble()))
             }
             ink.put(JSONObject().put("color", stroke.color).put("width", stroke.width.toDouble())
-                .put("points", points).put("layer", stroke.layerId).put("tool", stroke.tool.name))
+                .put("points", points).put("layer", stroke.layerId).put("tool", stroke.tool.name)
+                .put("opacity", stroke.opacity.toDouble()))
         }
         val layers = JSONArray()
         for (layer in draft.layers) layers.put(

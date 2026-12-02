@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Added ink opacity to the Colors menu, plus a highlighter and fine and soft airbrushes.
+- Added explicit recording controls that automatically save each finished time-lapse as a separate MP4.
+
 ## 0.1.2
 
 - Added canvas zoom and pan, visible ink layers, selectable sketch line thickness, and a Record button above the canvas.
