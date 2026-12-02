@@ -101,7 +101,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var active by remember { mutableStateOf<Stroke?>(null) }
     var redo by remember { mutableStateOf<List<IndexedValue<Stroke>>>(emptyList()) }
     var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
-    var showLayers by rememberSaveable { mutableStateOf(false) }
+    var showLayers by rememberSaveable { mutableStateOf(true) }
+    var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
     var showSketchWeight by rememberSaveable { mutableStateOf(false) }
     var renamingLayer by remember { mutableStateOf<InkLayer?>(null) }
@@ -287,12 +288,16 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         save(draft.copy(layers = next))
     }
 
-    BackHandler(enabled = tab != 0 || showLayers) {
-        if (tab != 0) tab = 0 else showLayers = false
+    BackHandler(enabled = tab != 0 || focusCanvas || showLayers) {
+        when {
+            tab != 0 -> tab = 0
+            focusCanvas -> focusCanvas = false
+            else -> showLayers = false
+        }
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snack) },
+        snackbarHost = { SnackbarHost(snack, Modifier.padding(bottom = if (tab == 0) 50.dp else 0.dp)) },
         bottomBar = {
             if (tab != 0) {
                 NavigationBar {
@@ -308,12 +313,21 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     ) { insets ->
         val screen = Modifier.padding(insets).fillMaxSize()
         if (tab == 0) {
-            Column(screen.background(MaterialTheme.colorScheme.background)) {
+            Column(screen.background(StudioMat)) {
                 StudioHeader(
-                    canUndo = canUndo, canRedo = canRedo, layersOpen = showLayers,
-                    undo = ::undoStroke, redo = ::redoStroke, toggleLayers = { showLayers = !showLayers }
+                    canUndo = canUndo, canRedo = canRedo, canOpenDrafts = !busy && !recording,
+                    layersOpen = showLayers && !focusCanvas, focused = focusCanvas,
+                    openDrafts = { showingDrafts = true }, undo = ::undoStroke, redo = ::redoStroke,
+                    toggleLayers = {
+                        if (focusCanvas) {
+                            focusCanvas = false
+                            showLayers = true
+                        } else {
+                            showLayers = !showLayers
+                        }
+                    },
+                    toggleFocus = { focusCanvas = !focusCanvas }
                 ) { close ->
-                    StudioMenuItem("Drafts", close, !busy && !recording) { showingDrafts = true }
                     StudioMenuItem("New drawing", close, !busy && !recording) {
                         runCatching { selectDraft(null) }.onFailure { notify("Could not create a draft.") }
                     }
@@ -348,46 +362,45 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                 }
 
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
-                    StudioBackdrop(Modifier.matchParentSize())
                     val railHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
-                    Row(Modifier.fillMaxSize().padding(8.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DrawingPad(
+                        modifier = Modifier.fillMaxSize(),
+                        draft = draft, active = active, step = if (lesson) step else 3,
+                        photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
+                        enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
+                        layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
+                        busy = busy, recording = recording, focused = focusCanvas,
+                        onActive = { active = it },
+                        onStroke = { stroke ->
+                            if (!busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked } &&
+                                save(draft.copy(strokes = draft.strokes + stroke))) {
+                                redo = emptyList()
+                            }
+                        }
+                    )
+                    if (!focusCanvas) {
+                        val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
-                                setInk = { color = it }, hide = { showBrushControls = false })
-                        }
-                        DrawingPad(
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                            draft = draft, active = active, step = if (lesson) step else 3,
-                            photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
-                            enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
-                            layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
-                            busy = busy,
-                            onActive = { active = it },
-                            onStroke = { stroke ->
-                                if (!busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked } &&
-                                    save(draft.copy(strokes = draft.strokes + stroke))) {
-                                    redo = emptyList()
-                                }
+                                setInk = { color = it }, hide = { showBrushControls = false },
+                                modifier = brushPosition)
+                        } else {
+                            Surface(brushPosition, shape = RoundedCornerShape(11.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 4.dp) {
+                                StudioIconButton(StudioGlyph.Settings, "Show brush controls", { showBrushControls = true })
                             }
-                        )
-                    }
-                    if (!showBrushControls) {
-                        Surface(Modifier.align(Alignment.TopStart).padding(8.dp), shape = RoundedCornerShape(15.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 4.dp) {
-                            StudioIconButton(StudioGlyph.Settings, "Show brush controls", { showBrushControls = true })
                         }
-                    }
-                    if (showLayers) {
-                        LayerPanel(
-                            draft = draft, selectedId = selectedLayer.id, busy = busy, recording = recording,
-                            close = { showLayers = false }, select = { selectedLayerId = it }, add = ::addLayer,
-                            toggleVisibility = { layer -> updateLayer(layer.id) { it.copy(visible = !it.visible) } },
-                            toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
-                            move = ::moveLayer, rename = { renamingLayer = it }, delete = { deletingLayer = it },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp)
-                                .heightIn(max = railHeight)
-                        )
+                        if (showLayers) {
+                            LayerPanel(
+                                draft = draft, selectedId = selectedLayer.id, busy = busy, recording = recording,
+                                close = { showLayers = false }, select = { selectedLayerId = it }, add = ::addLayer,
+                                toggleVisibility = { layer -> updateLayer(layer.id) { it.copy(visible = !it.visible) } },
+                                toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
+                                move = ::moveLayer, rename = { renamingLayer = it }, delete = { deletingLayer = it },
+                                modifier = Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 6.dp)
+                                    .heightIn(max = (railHeight - 40.dp).coerceAtLeast(0.dp))
+                            )
+                        }
                     }
                 }
 
@@ -405,63 +418,50 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        StudioPopup(Modifier.weight(1f), anchor = { open ->
-                            StudioToolButton(StudioGlyph.Brush, "Brushes", open, Modifier.fillMaxWidth(),
-                                active = tool != BrushTool.Eraser)
-                        }) { close ->
-                            for (choice in BrushTool.entries) {
-                                if (choice == BrushTool.Eraser) continue
-                                StudioMenuItem(choice.label, close, checked = tool == choice) { tool = choice }
-                            }
-                            HorizontalDivider()
-                            StudioMenuItem("Pen only", close, checked = penOnly) { penOnly = !penOnly }
+                StudioCommandStrip(buttonCount = 6) {
+                    StudioPopup(anchor = { open ->
+                        StudioIconButton(StudioGlyph.Brush, "Brushes", open, active = tool != BrushTool.Eraser)
+                    }) { close ->
+                        for (choice in BrushTool.entries) {
+                            if (choice == BrushTool.Eraser) continue
+                            StudioMenuItem(choice.label, close, checked = tool == choice) { tool = choice }
                         }
-                        StudioToolButton(StudioGlyph.Eraser, "Eraser", { tool = BrushTool.Eraser },
-                            Modifier.weight(1f), active = tool == BrushTool.Eraser)
-                        StudioPopup(Modifier.weight(1f), anchor = { open ->
-                            StudioToolButton(StudioGlyph.Guide, "Guide", open, Modifier.fillMaxWidth())
-                        }) { close ->
-                            StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
-                            if (photo != null) {
-                                StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
-                                    if (draft.sketch) save(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
-                                }
-                                if (draft.sketch) {
-                                    StudioMenuItem("Sketch line thickness", close, !busy) {
-                                        showSketchWeight = true
-                                    }
-                                }
+                    }
+                    StudioIconButton(StudioGlyph.Eraser, "Eraser", { tool = BrushTool.Eraser },
+                        active = tool == BrushTool.Eraser)
+                    StudioIconButton(StudioGlyph.Pen, if (penOnly) "Allow finger drawing" else "Pen only",
+                        { penOnly = !penOnly }, active = penOnly)
+                    StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
+                        StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
+                        if (photo != null) {
+                            StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
+                                if (draft.sketch) save(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
                             }
-                            if (draft.hasPhoto || draft.guide.isNotEmpty()) {
-                                StudioMenuItem("Remove guide", close, !busy) {
-                                    if (save(draft.copy(hasPhoto = false, sketch = false, guide = ""))) {
-                                        photos.delete()
-                                        photo = null
-                                        sketch = null
-                                        lesson = false
-                                        playing = false
-                                    }
+                            if (draft.sketch) {
+                                StudioMenuItem("Sketch line thickness", close, !busy) { showSketchWeight = true }
+                            }
+                        }
+                        if (draft.hasPhoto || draft.guide.isNotEmpty()) {
+                            StudioMenuItem("Remove guide", close, !busy) {
+                                if (save(draft.copy(hasPhoto = false, sketch = false, guide = ""))) {
+                                    photos.delete()
+                                    photo = null
+                                    sketch = null
+                                    lesson = false
+                                    playing = false
                                 }
                             }
                         }
-                        StudioToolButton(
-                            if (recording) StudioGlyph.Stop else StudioGlyph.Record,
-                            if (recording) "Stop" else "Record",
-                            action = { if (recording) stopRecording() else recordFrom = draft.strokes.size },
-                            modifier = Modifier.weight(1f),
-                            active = recording, enabled = !busy,
-                            accessibleLabel = if (recording) "Stop recording" else "Start recording"
-                        )
-                        StudioPopup(Modifier.weight(1f), anchor = { open ->
-                            StudioToolButton(StudioGlyph.Browse, "Browse", open, Modifier.fillMaxWidth())
-                        }) { close ->
-                            StudioMenuItem("Explore", close) { tab = 1 }
-                            StudioMenuItem("Community", close) { tab = 2 }
-                        }
+                    }
+                    StudioIconButton(
+                        if (recording) StudioGlyph.Stop else StudioGlyph.Record,
+                        if (recording) "Stop recording" else "Start recording",
+                        { if (recording) stopRecording() else recordFrom = draft.strokes.size },
+                        active = recording, enabled = !busy
+                    )
+                    StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Browse, "Browse", open) }) { close ->
+                        StudioMenuItem("Explore", close) { tab = 1 }
+                        StudioMenuItem("Community", close) { tab = 2 }
                     }
                 }
             }
