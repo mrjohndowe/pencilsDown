@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import kotlin.math.roundToInt
+import java.util.Locale
 
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
@@ -210,7 +210,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             }
         }
     }
-    fun updateSketch(weight: Int) {
+    fun updateSketch(weight: Float) {
         val reference = photo ?: return
         operation {
             val result = withContext(Dispatchers.Default) { makeSketch(reference, weight) }
@@ -544,16 +544,20 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
     if (showSketchWeight && draft.sketch && photo != null) {
-        var sketchWeight by rememberSaveable(draft.sketchWeight) { mutableIntStateOf(draft.sketchWeight) }
+        var sketchWeight by rememberSaveable(draft.sketchWeight) { mutableFloatStateOf(draft.sketchWeight) }
         AlertDialog(
             onDismissRequest = { showSketchWeight = false },
             title = { Text("Sketch line thickness") },
             text = {
                 Column {
-                    Text("Thickness ${sketchWeight + 1}")
-                    Slider(value = sketchWeight.toFloat(), onValueChange = { sketchWeight = it.roundToInt() },
-                        steps = MAX_SKETCH_WEIGHT - 1, valueRange = 0f..MAX_SKETCH_WEIGHT.toFloat(),
-                        modifier = Modifier.semantics { contentDescription = "Sketch line thickness" })
+                    Text(String.format(Locale.getDefault(), "Thickness %.2f", sketchWeight + 1f))
+                    Slider(
+                        value = sketchWeight,
+                        onValueChange = { sketchWeight = quantizeSketchWeight(it) },
+                        steps = (MAX_SKETCH_WEIGHT / SKETCH_WEIGHT_STEP).toInt() - 1,
+                        valueRange = 0f..MAX_SKETCH_WEIGHT,
+                        modifier = Modifier.semantics { contentDescription = "Sketch line thickness" }
+                    )
                 }
             },
             confirmButton = {

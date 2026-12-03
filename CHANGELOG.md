@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Improved photo sketches to bring out fine, low-contrast lines for tracing.
+- Added quarter-step sketch line thickness from 1.00 to 5.00.
+
 ## 0.1.7
 
 - Added tool icons and rendered stroke samples to the brush picker.

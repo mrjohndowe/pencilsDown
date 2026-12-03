@@ -29,6 +29,32 @@ class DrawingTest {
         assertEquals(255, pencilGray(240, 200))
     }
 
+    @Test fun sketchBringsOutFineLinesInsideLightAreas() {
+        val edge = 25
+        val photo = IntArray(edge * edge) { 212 }
+        for (row in 4..20) photo[row * edge + 12] = 198
+
+        val sketch = sketchLines(photo, edge, edge)
+
+        assertTrue(sketch[12 * edge + 12] < pencilGray(198, 210) - 30)
+        assertEquals(255, sketch[12 * edge + 8])
+        assertArrayEquals(IntArray(edge * edge) { 255 }, sketchLines(IntArray(edge * edge) { 40 }, edge, edge))
+    }
+
+    @Test fun sketchThicknessSnapsToQuarterSteps() {
+        assertEquals(0.25f, quantizeSketchWeight(0.26f), 0f)
+        assertEquals(0.50f, quantizeSketchWeight(0.6f), 0f)
+        assertEquals(2f, quantizeSketchWeight(2f), 0f)
+        assertEquals(4f, quantizeSketchWeight(8f), 0f)
+    }
+
+    @Test fun quarterStepsChangeTheRenderedEdgeOfALine() {
+        val line = intArrayOf(255, 255, 0, 255, 255)
+        val radii = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+        val tones = radii.map { radius -> thickenSketch(line, 5, 1, radius)[1] }
+        assertEquals(listOf(255, 191, 128, 64, 0), tones)
+    }
+
     @Test fun thickerSketchExpandsDarkLinesWithClippedEdges() {
         val seed = intArrayOf(255, 12, 255, 255, 255, 255, 255, 255)
         assertArrayEquals(seed, thickenSketch(seed, 4, 2, 0))
