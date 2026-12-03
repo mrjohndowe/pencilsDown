@@ -1,5 +1,6 @@
 package com.pencilsdown.app
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -15,6 +16,12 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val SIZE = 480
@@ -22,9 +29,12 @@ private const val FPS = 24
 const val PAPER = 0xfffaf6eb.toInt()
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) {
+suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) {
+    val coroutine = currentCoroutineContext()
+    val replay = strokes.filter { it.points.isNotEmpty() }
+    val inkRenderer = InkRenderer()
     val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
-    val points = strokes.sumOf { it.points.size }
+    val points = replay.sumOf { it.points.size }
     require(points > 0)
     val movingFrames = (points / 3).coerceIn(FPS, FPS * 25)
     val totalFrames = movingFrames + FPS
@@ -50,6 +60,7 @@ fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>
         var done = false
         var lastProgress = android.os.SystemClock.elapsedRealtime()
         while (!done) {
+            coroutine.ensureActive()
             if (frame <= totalFrames) {
                 val input = codec.dequeueInputBuffer(5_000)
                 if (input >= 0) {
@@ -59,8 +70,9 @@ fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>
                     } else {
                         canvas.drawColor(PAPER)
                         val count = (points.toLong() * frame / (movingFrames - 1)).coerceAtMost(points.toLong()).toInt()
-                        val frameInk = inkFrame(strokes, count).sortedBy { layerRanks.getValue(it.layerId) }
-                        paintInk(canvas, frameInk, SIZE.toFloat())
+                        val frameInk = inkFrame(replay, count)
+                        val partial = frameInk.lastOrNull()?.takeUnless { it === replay[frameInk.lastIndex] }
+                        inkRenderer.draw(canvas, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, SIZE.toFloat(), partial)
                         bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
                         requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels) }
                         codec.queueInputBuffer(input, 0, SIZE * SIZE * 3 / 2, pts, 0)
@@ -128,39 +140,61 @@ private fun writeYuv(image: Image, pixels: IntArray) {
 }
 
 
-fun saveInkRecording(context: Context, source: File): Uri {
-    val name = "pencilsDown-time-lapse-${System.currentTimeMillis()}.mp4"
-    if (Build.VERSION.SDK_INT < 29) {
-        val folder = File(context.filesDir, "recordings").apply { mkdirs() }
-        val output = File(folder, name)
+private val recordingSaveLock = Mutex()
+
+suspend fun saveInkRecording(context: Context, source: File): Uri = withContext(Dispatchers.IO) {
+    recordingSaveLock.withLock {
+        val name = source.name
+        if (Build.VERSION.SDK_INT < 29) {
+            val folder = File(context.filesDir, "recordings").apply { mkdirs() }
+            val output = File(folder, name)
+            if (!output.isFile) {
+                val pending = File.createTempFile(".recording-", ".part", folder)
+                try {
+                    source.copyTo(pending, overwrite = true)
+                    check(pending.renameTo(output)) { "Could not finish saving the video." }
+                } finally {
+                    pending.delete()
+                }
+            }
+            return@withLock FileProvider.getUriForFile(context, "${context.packageName}.exports", output)
+        }
+
+        val resolver = context.contentResolver
+        val videos = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val folder = "${Environment.DIRECTORY_MOVIES}/pencilsDown/"
+        // Each preview has a unique filename. A retry after recreation can reuse a completed save.
+        val saved = resolver.query(
+            videos,
+            arrayOf(MediaStore.Video.Media._ID),
+            "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND ${MediaStore.Video.Media.RELATIVE_PATH} = ? " +
+                "AND ${MediaStore.Video.Media.IS_PENDING} = 0",
+            arrayOf(name, folder),
+            null
+        )?.use { rows ->
+            if (rows.moveToFirst()) ContentUris.withAppendedId(videos, rows.getLong(0)) else null
+        }
+        if (saved != null) return@withLock saved
+
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, folder)
+            put(MediaStore.Video.Media.IS_PENDING, 1)
+        }
+        val uri = requireNotNull(resolver.insert(videos, values)) {
+            "Could not create the video in Movies."
+        }
         try {
-            source.copyTo(output)
-            return FileProvider.getUriForFile(context, "${context.packageName}.exports", output)
+            requireNotNull(resolver.openOutputStream(uri)).use { output ->
+                source.inputStream().use { it.copyTo(output) }
+            }
+            val published = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+            check(resolver.update(uri, published, null, null) == 1) { "Could not finish saving the video." }
+            uri
         } catch (error: Exception) {
-            output.delete()
+            runCatching { resolver.delete(uri, null, null) }
             throw error
         }
-    }
-
-    val resolver = context.contentResolver
-    val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, name)
-        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/pencilsDown")
-        put(MediaStore.Video.Media.IS_PENDING, 1)
-    }
-    val uri = requireNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) {
-        "Couldn't create the video in Movies."
-    }
-    try {
-        requireNotNull(resolver.openOutputStream(uri)).use { output ->
-            source.inputStream().use { it.copyTo(output) }
-        }
-        val published = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-        check(resolver.update(uri, published, null, null) == 1) { "Couldn't finish saving the video." }
-        return uri
-    } catch (error: Exception) {
-        runCatching { resolver.delete(uri, null, null) }
-        throw error
     }
 }

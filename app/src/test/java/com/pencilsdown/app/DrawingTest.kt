@@ -2,6 +2,7 @@ package com.pencilsdown.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawingTest {
@@ -47,5 +48,39 @@ class DrawingTest {
     @Test fun replayRetainsBrushAndPressureOnPartialStroke() {
         val stroke = first.copy(tool = BrushTool.Fountain, points = listOf(Dot(0f, 0f, 0.25f), Dot(1f, 1f, 0.8f)))
         assertEquals(listOf(stroke.copy(points = stroke.points.take(1))), inkFrame(listOf(stroke), 1))
+    }
+
+    @Test fun smudgeMovesExistingPigmentAcrossTransparentPixels() {
+        val edge = 12
+        val pixels = IntArray(edge * edge)
+        val blue = 0xff1265ee.toInt()
+        pixels[5 * edge + 3] = blue
+        pixels[0] = 0xffe03445.toInt()
+        val path = listOf(Dot(3f / edge, 5f / edge), Dot(7f / edge, 5f / edge))
+
+        smudgePixels(pixels, edge, path, radius = 2.5f, strength = 1f)
+
+        val draggedInk = pixels[5 * edge + 6]
+        assertTrue(draggedInk ushr 24 > 0)
+        assertEquals(blue and 0x00ffffff, draggedInk and 0x00ffffff)
+        assertEquals(0xffe03445.toInt(), pixels[0])
+        val blank = IntArray(pixels.size)
+        smudgePixels(blank, edge, path, radius = 2.5f, strength = 1f)
+        assertArrayEquals(IntArray(blank.size), blank)
+    }
+
+    @Test fun extendingASmudgeMatchesReplayingItInOnePass() {
+        val edge = 12
+        val seed = IntArray(edge * edge)
+        seed[6 * edge + 2] = 0xff34a197.toInt()
+        val points = listOf(Dot(2f / edge, 0.5f), Dot(5f / edge, 0.5f), Dot(8f / edge, 0.5f))
+
+        val full = seed.copyOf()
+        smudgePixels(full, edge, points, radius = 2.5f, strength = 0.9f)
+        val preview = seed.copyOf()
+        smudgePixels(preview, edge, points.take(2), radius = 2.5f, strength = 0.9f)
+        smudgePixels(preview, edge, points, radius = 2.5f, strength = 0.9f, firstSegment = 2)
+
+        assertArrayEquals(full, preview)
     }
 }

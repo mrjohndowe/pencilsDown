@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RadialGradient
@@ -15,17 +14,23 @@ import kotlin.math.roundToInt
 data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
 const val BASE_LAYER_ID = "ink"
 const val MAX_SKETCH_WEIGHT = 4
+const val LEGACY_BRUSH_RENDERING = 1
+const val CURRENT_BRUSH_RENDERING = 2
 
-enum class BrushTool(val label: String, val scale: Float, val opacity: Int, val pressureSensitive: Boolean, val sprayFalloff: Float? = null) {
-    Ballpoint("Ballpoint", 1f, 255, true),
-    Fountain("Fountain pen", 1.45f, 245, true),
-    Graphite("Graphite pencil", 0.78f, 155, true),
-    SoftPencil("Soft pencil", 1.3f, 130, true),
-    Marker("Marker", 2.65f, 115, true),
-    Highlighter("Highlighter", 4.1f, 72, true),
-    FineAirbrush("Fine airbrush", 2.8f, 140, true, 0.66f),
-    SoftAirbrush("Soft airbrush", 5.5f, 98, true, 0.34f),
-    Eraser("Eraser", 2.8f, 255, false)
+enum class BrushTool(
+    val label: String, val description: String, val scale: Float, val opacity: Int,
+    val pressureSensitive: Boolean, val sprayFalloff: Float? = null
+) {
+    Ballpoint("Ballpoint", "Smooth, solid lines", 1f, 255, true),
+    Fountain("Fountain pen", "Angled, expressive nib", 1.45f, 245, true),
+    Graphite("Graphite pencil", "Fine paper grain", 0.78f, 155, true),
+    SoftPencil("Soft pencil", "Soft, grainy shading", 1.3f, 130, true),
+    Marker("Marker", "Broad chisel marks", 2.65f, 115, true),
+    Highlighter("Highlighter", "Translucent bands", 4.1f, 72, true),
+    FineAirbrush("Fine airbrush", "Concentrated mist", 2.8f, 140, true, 0.66f),
+    SoftAirbrush("Soft airbrush", "Wide, soft mist", 5.5f, 98, true, 0.34f),
+    Eraser("Eraser", "Removes ink", 2.8f, 255, false),
+    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false)
 }
 
 data class Stroke(
@@ -34,7 +39,8 @@ data class Stroke(
     val points: List<Dot>,
     val layerId: String = BASE_LAYER_ID,
     val tool: BrushTool = BrushTool.Ballpoint,
-    val opacity: Float = 1f
+    val opacity: Float = 1f,
+    val renderVersion: Int = CURRENT_BRUSH_RENDERING
 )
 data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
 data class Draft(
@@ -75,25 +81,7 @@ val templates = listOf(
 val followAlong = listOf(Lesson("Draw a flower", "Follow an animated three-step drawing", "flower"))
 val challenges = listOf(Lesson("Something that grows", "Draw something growing where you live", "challenge"))
 
-fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
-    val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-    var start = 0
-    while (start < strokes.size) {
-        var end = start + 1
-        while (end < strokes.size && strokes[end].layerId == strokes[start].layerId) end++
-        val layer = strokes.subList(start, end)
-        if (layer.any { it.tool == BrushTool.Eraser }) {
-            val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
-            paintStrokes(canvas, layer, size, erase)
-            canvas.restoreToCount(checkpoint)
-        } else {
-            paintStrokes(canvas, layer, size, erase)
-        }
-        start = end
-    }
-}
-
-private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, erase: PorterDuffXfermode) {
+internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, erase: PorterDuffXfermode) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
@@ -104,7 +92,8 @@ private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, era
         val width = stroke.width * size * tool.scale
         paint.color = stroke.color
         val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
-        if (tool != BrushTool.Eraser && coverage == 0) continue
+        if (tool == BrushTool.Smudge || (tool != BrushTool.Eraser && coverage == 0)) continue
+        if (stroke.renderVersion >= CURRENT_BRUSH_RENDERING && paintSpecialBrush(canvas, stroke, size, width)) continue
         if (tool.sprayFalloff != null) {
             val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null
             paintSpray(canvas, stroke, size, width, tool.sprayFalloff)
@@ -244,7 +233,8 @@ fun inkFrame(strokes: List<Stroke>, includedPoints: Int): List<Stroke> {
         for (stroke in strokes) {
             if (remaining <= 0) break
             val count = minOf(remaining, stroke.points.size)
-            if (count > 0) add(stroke.copy(points = stroke.points.take(count)))
+            if (count == stroke.points.size && count > 0) add(stroke)
+            else if (count > 0) add(stroke.copy(points = stroke.points.take(count)))
             remaining -= count
         }
     }

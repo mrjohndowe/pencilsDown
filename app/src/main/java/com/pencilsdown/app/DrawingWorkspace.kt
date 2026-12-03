@@ -64,6 +64,15 @@ internal val studioPalette = listOf(
 )
 
 internal enum class StudioGlyph(val path: String) {
+    Ballpoint("M5 19 L7 13 L17 3 L21 7 L11 17 Z M7 13 L11 17 M14 5 L18 9 M14 8 L20 14"),
+    Fountain("M12 3 L20 10 L17 19 L12 21 L7 19 L4 10 Z M12 4 V14 M10 15 A2 2 0 1 0 14 15 A2 2 0 1 0 10 15"),
+    Graphite("M4 20 L6 13 L16 3 L21 8 L11 18 Z M6 13 L11 18 M13 6 L18 11 M9 14 L17 6"),
+    SoftPencil("M4 20 L6 13 L15 4 Q17 2 19 4 L20 5 Q22 7 20 9 L11 18 Z M6 13 L11 18 M13 6 L18 11 M4 20 L8 19"),
+    Marker("M6 18 L5 14 L14 5 Q16 3 18 5 L20 7 Q22 9 20 11 L11 20 Z M8 11 L14 17 M5 14 L3 18 L6 21 L10 20"),
+    Highlighter("M7 5 H17 L18 8 V15 L16 18 H8 L6 15 V8 Z M6 14 H18 M9 18 V21 H15 V18 M10 8 H14"),
+    FineAirbrush("M3 11 H8 L10 8 H17 L19 10 L14 13 H10 L8 16 H5 L7 13 H3 Z M13 8 V5 H16 V8 M20 9 H22 M20 12 H22"),
+    SoftAirbrush("M3 13 H8 L10 9 H16 L18 11 L14 14 H10 L8 18 H5 L7 14 H3 Z M12 9 V5 H16 V9 M19 6 L21 4 M20 11 H23 M19 16 L21 18"),
+    Smudge("M5 15 L10 7 Q11 5 13 6 Q15 7 14 9 L11 13 L17 12 Q20 12 20 15 V16 Q19 20 15 20 H10 Q7 20 5 18 Z M3 7 H7 M2 11 H6 M2 16 H4"),
     Drafts("M5 4 H14 L19 9 V20 H5 Z M14 4 V9 H19 M8 13 H16 M8 16 H14"),
     Focus("M9 4 H4 V9 M15 4 H20 V9 M4 15 V20 H9 M20 15 V20 H15"),
     ExitFocus("M4 9 H9 V4 M15 4 V9 H20 M9 20 V15 H4 M20 15 H15 V20"),
@@ -228,7 +237,7 @@ private fun RailSlider(state: SliderState, height: Dp, label: String) {
 @Composable
 internal fun BrushControls(
     size: SliderState, opacity: SliderState, ink: Int, availableHeight: Dp, setInk: (Int) -> Unit,
-    hide: () -> Unit, modifier: Modifier = Modifier
+    openRgb: () -> Unit, hide: () -> Unit, modifier: Modifier = Modifier
 ) {
     val sliderHeight = ((availableHeight - 133.dp) / 2).coerceIn(48.dp, 132.dp)
     val colors = MaterialTheme.colorScheme
@@ -248,7 +257,7 @@ internal fun BrushControls(
             StudioPopup(anchor = { open ->
                 IconButton(onClick = open, modifier = Modifier.semantics {
                     contentDescription = "Ink color"
-                    stateDescription = studioPalette.firstOrNull { it.second == ink }?.first.orEmpty()
+                    stateDescription = studioPalette.firstOrNull { it.second == ink }?.first ?: rgbHex(ink)
                 }) {
                     Surface(Modifier.size(26.dp), shape = CircleShape, color = Color(ink),
                         border = BorderStroke(2.dp, colors.primary)) {}
@@ -262,6 +271,8 @@ internal fun BrushControls(
                         onClick = { setInk(value); close() }
                     )
                 }
+                HorizontalDivider()
+                StudioMenuItem("RGB color…", close, action = openRgb)
             }
             StudioIconButton(StudioGlyph.Close, "Hide brush controls", hide, iconSize = 19.dp)
         }
@@ -324,6 +335,7 @@ private fun LayerTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val paper = if (layer.visible) Color(0xffeeeae0) else Color(0xffa9a7b2)
+    val inkRenderer = remember { InkRenderer() }
     StudioPopup(anchor = { open ->
         Surface(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
@@ -333,7 +345,7 @@ private fun LayerTile(
         ) {
             Box {
                 Canvas(Modifier.matchParentSize().padding(3.dp)) {
-                    paintInk(drawContext.canvas.nativeCanvas, ink, size.width)
+                    inkRenderer.draw(drawContext.canvas.nativeCanvas, ink, size.width)
                 }
                 Box(Modifier.matchParentSize()
                     .combinedClickable(
@@ -379,6 +391,7 @@ internal fun DrawingPad(
 ) {
     val update by rememberUpdatedState(onActive)
     val complete by rememberUpdatedState(onStroke)
+    val inkRenderer = remember { InkRenderer() }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
     var panY by rememberSaveable { mutableFloatStateOf(0f) }
@@ -469,7 +482,7 @@ internal fun DrawingPad(
                 canvas.translate(panX * size.width, panY * size.height)
                 canvas.scale(zoom, zoom)
                 paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
-                paintInk(canvas, draft.visibleInk(active), size.width)
+                inkRenderer.draw(canvas, draft.visibleInk(active), size.width, active)
                 canvas.restore()
             }
         }

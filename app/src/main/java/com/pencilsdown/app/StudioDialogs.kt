@@ -1,0 +1,251 @@
+package com.pencilsdown.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.widget.VideoView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+internal val BrushTool.icon: StudioGlyph
+    get() = when (this) {
+        BrushTool.Ballpoint -> StudioGlyph.Ballpoint
+        BrushTool.Fountain -> StudioGlyph.Fountain
+        BrushTool.Graphite -> StudioGlyph.Graphite
+        BrushTool.SoftPencil -> StudioGlyph.SoftPencil
+        BrushTool.Marker -> StudioGlyph.Marker
+        BrushTool.Highlighter -> StudioGlyph.Highlighter
+        BrushTool.FineAirbrush -> StudioGlyph.FineAirbrush
+        BrushTool.SoftAirbrush -> StudioGlyph.SoftAirbrush
+        BrushTool.Eraser -> StudioGlyph.Eraser
+        BrushTool.Smudge -> StudioGlyph.Smudge
+    }
+
+@Composable
+internal fun BrushPicker(selected: BrushTool, select: (BrushTool) -> Unit, dismiss: () -> Unit) {
+    Dialog(onDismissRequest = dismiss) {
+        val colors = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 576.dp).padding(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Brushes and tools", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    StudioIconButton(StudioGlyph.Close, "Close brushes", dismiss)
+                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
+                    items(BrushTool.entries, key = { it.name }) { tool ->
+                        val image = remember(tool) { brushSample(tool).asImageBitmap() }
+                        val active = tool == selected
+                        Surface(
+                            onClick = { select(tool) },
+                            modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
+                            shape = RoundedCornerShape(11.dp),
+                            color = if (active) colors.primary.copy(alpha = 0.12f) else colors.surface,
+                            border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
+                        ) {
+                            Row(
+                                Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StudioIcon(tool.icon)
+                                Column(Modifier.weight(1f)) {
+                                    Text(tool.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                                    Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                                Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(width = 78.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun brushSample(tool: BrushTool): Bitmap {
+    val bitmap = Bitmap.createBitmap(260, 100, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(PAPER)
+    val ink = 0xff394967.toInt()
+    val path = List(43) { index ->
+        val fraction = index / 42f
+        Dot(0.13f + 0.74f * fraction, 0.19f + 0.047f * sin(fraction * 6.28f),
+            0.23f + 0.75f * sin(fraction * 3.14f))
+    }
+    val strokes = when (tool) {
+        BrushTool.Eraser -> listOf(
+            Stroke(ink, 0.087f, path),
+            Stroke(ink, 0.052f, listOf(Dot(0.43f, 0.09f), Dot(0.57f, 0.29f)), tool = tool)
+        )
+        BrushTool.Smudge -> listOf(
+            Stroke(0xff8673ac.toInt(), 0.14f, listOf(Dot(0.43f, 0.18f))),
+            Stroke(0xff419a94.toInt(), 0.11f, listOf(Dot(0.39f, 0.23f))),
+            Stroke(ink, 0.076f, listOf(Dot(0.42f, 0.19f), Dot(0.78f, 0.21f)), tool = tool)
+        )
+        else -> {
+            val color = if (tool == BrushTool.Highlighter) 0xffdc8521.toInt() else ink
+            listOf(Stroke(color, 0.045f, path, tool = tool))
+        }
+    }
+    paintInk(canvas, strokes, bitmap.width.toFloat())
+    return bitmap
+}
+
+internal fun rgbHex(color: Int): String = String.format(Locale.ROOT, "#%06X", color and 0x00ffffff)
+
+@Composable
+internal fun RgbColorPicker(ink: Int, choose: (Int) -> Unit, dismiss: () -> Unit) {
+    var red by rememberSaveable { mutableStateOf(((ink ushr 16) and 255).toString()) }
+    var green by rememberSaveable { mutableStateOf(((ink ushr 8) and 255).toString()) }
+    var blue by rememberSaveable { mutableStateOf((ink and 255).toString()) }
+    val channels = listOf(red, green, blue).map { it.toIntOrNull()?.takeIf { channel -> channel in 0..255 } }
+    val rgb = if (channels.all { it != null }) {
+        android.graphics.Color.rgb(requireNotNull(channels[0]), requireNotNull(channels[1]), requireNotNull(channels[2]))
+    } else null
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("RGB color") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(Modifier.size(42.dp), shape = RoundedCornerShape(8.dp), color = Color(rgb ?: ink),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {}
+                    Text(
+                        rgb?.let(::rgbHex) ?: "Use 0 to 255 for each channel.",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                RgbChannel("Red", red) { red = it }
+                RgbChannel("Green", green) { green = it }
+                RgbChannel("Blue", blue) { blue = it }
+            }
+        },
+        confirmButton = { Button(onClick = { rgb?.let(choose) }, enabled = rgb != null) { Text("Use color") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun RgbChannel(name: String, value: String, change: (String) -> Unit) {
+    val channel = value.toIntOrNull()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Slider(
+            value = (channel ?: 0).coerceIn(0, 255).toFloat(),
+            onValueChange = { change(it.roundToInt().toString()) },
+            modifier = Modifier.weight(1f).semantics { contentDescription = "$name channel" },
+            valueRange = 0f..255f
+        )
+        OutlinedTextField(
+            value = value,
+            onValueChange = { input -> if (input.length <= 3 && input.all { it in '0'..'9' }) change(input) },
+            label = { Text(name) },
+            modifier = Modifier.width(82.dp).semantics { contentDescription = "$name value" },
+            isError = channel == null || channel !in 0..255,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+        )
+    }
+}
+
+@Composable
+internal fun RecordingPreview(
+    file: File, saving: Boolean, saveError: String?, save: () -> Unit, discard: () -> Unit
+) {
+    var view by remember(file) { mutableStateOf<VideoView?>(null) }
+    var ready by remember(file) { mutableStateOf(false) }
+    var playing by remember(file) { mutableStateOf(false) }
+    var finished by remember(file) { mutableStateOf(false) }
+    var playbackError by remember(file) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text("Recording preview") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(Color(PAPER)),
+                    contentAlignment = Alignment.Center) {
+                    AndroidView(
+                        factory = { context ->
+                            VideoView(context).apply {
+                                setOnPreparedListener {
+                                    ready = true
+                                    playing = true
+                                    start()
+                                }
+                                setOnCompletionListener {
+                                    playing = false
+                                    finished = true
+                                }
+                                setOnErrorListener { _, _, _ ->
+                                    playbackError = true
+                                    playing = false
+                                    true
+                                }
+                                setVideoPath(file.absolutePath)
+                                view = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize().semantics { contentDescription = "Time-lapse playback" },
+                        onRelease = { it.stopPlayback() }
+                    )
+                    if (!ready && !playbackError) CircularProgressIndicator(Modifier.size(26.dp))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = {
+                        view?.let { player ->
+                            if (playing) {
+                                player.pause()
+                                playing = false
+                            } else {
+                                if (finished) player.seekTo(0)
+                                player.start()
+                                playing = true
+                                finished = false
+                            }
+                        }
+                    }, enabled = ready && !playbackError) { Text(if (playing) "Pause" else "Play") }
+                    TextButton(onClick = {
+                        view?.seekTo(0)
+                        view?.start()
+                        playing = true
+                        finished = false
+                    }, enabled = ready && !playbackError) { Text("Replay") }
+                }
+                if (playbackError) Text("The preview could not play.", color = MaterialTheme.colorScheme.error)
+                if (saveError != null) Text(saveError, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { Button(onClick = save, enabled = !saving) { Text(if (saving) "Saving…" else "Save video") } },
+        dismissButton = { TextButton(onClick = discard, enabled = !saving) { Text("Discard") } }
+    )
+}

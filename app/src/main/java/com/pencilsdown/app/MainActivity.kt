@@ -105,6 +105,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
     var showSketchWeight by rememberSaveable { mutableStateOf(false) }
+    var showBrushPicker by rememberSaveable { mutableStateOf(false) }
+    var showRgbPicker by rememberSaveable { mutableStateOf(false) }
     var renamingLayer by remember { mutableStateOf<InkLayer?>(null) }
     var deletingLayer by remember { mutableStateOf<InkLayer?>(null) }
     val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: draft.layers.last()
@@ -113,6 +115,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var recordFrom by rememberSaveable { mutableIntStateOf(-1) }
     var busy by remember { mutableStateOf(false) }
     var video by rememberSaveable { mutableStateOf<String?>(null) }
+    var recordingPreview by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewSaveError by rememberSaveable { mutableStateOf<String?>(null) }
+    val recordingPreviews = remember(context) { File(context.cacheDir, "recording-previews") }
     var captionDialog by remember { mutableStateOf(false) }
     var showingDrafts by rememberSaveable { mutableStateOf(false) }
     var lessonVideo by rememberSaveable { mutableStateOf(false) }
@@ -226,28 +231,27 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     }
     fun stopRecording() {
         val captured = draft.recordedInk(recordFrom.coerceAtLeast(0))
-        val layerOrder = draft.layers.map { it.id }
         if (captured.isEmpty()) {
             recordFrom = -1
             notify("Draw a stroke while recording to make a video.")
             return
         }
-        val savedMessage = if (android.os.Build.VERSION.SDK_INT >= 29) {
-            "Time-lapse saved to Movies/pencilsDown"
-        } else {
-            "Time-lapse saved in pencilsDown"
-        }
-        operation(savedMessage) {
-            video = withContext(Dispatchers.IO) {
-                val output = File.createTempFile("drawing-", ".mp4", exports(context))
-                try {
-                    exportInkVideo(captured, output, layerOrder)
-                    saveInkRecording(context, output).toString()
-                } finally {
-                    output.delete()
-                }
+        val layerOrder = draft.layers.map { it.id }
+        operation {
+            recordingPreviews.mkdirs()
+            val output = File.createTempFile(
+                "pencilsDown-time-lapse-${System.currentTimeMillis()}-", ".mp4", recordingPreviews
+            )
+            var kept = false
+            try {
+                withContext(Dispatchers.Default) { exportInkVideo(captured, output, layerOrder) }
+                previewSaveError = null
+                recordingPreview = output.name
+                recordFrom = -1
+                kept = true
+            } finally {
+                if (!kept) output.delete()
             }
-            recordFrom = -1
         }
     }
 
@@ -372,7 +376,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         busy = busy, recording = recording, focused = focusCanvas,
                         onActive = { active = it },
                         onStroke = { stroke ->
-                            if (!busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked } &&
+                            val leavesMark = stroke.tool != BrushTool.Smudge || (stroke.points.size > 1 && stroke.opacity > 0f)
+                            if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked } &&
                                 save(draft.copy(strokes = draft.strokes + stroke))) {
                                 redo = emptyList()
                             }
@@ -382,7 +387,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
-                                setInk = { color = it }, hide = { showBrushControls = false },
+                                setInk = { color = it }, openRgb = { showRgbPicker = true },
+                                hide = { showBrushControls = false },
                                 modifier = brushPosition)
                         } else {
                             Surface(brushPosition, shape = RoundedCornerShape(11.dp),
@@ -418,17 +424,14 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     }
                 }
 
-                StudioCommandStrip(buttonCount = 6) {
-                    StudioPopup(anchor = { open ->
-                        StudioIconButton(StudioGlyph.Brush, "Brushes", open, active = tool != BrushTool.Eraser)
-                    }) { close ->
-                        for (choice in BrushTool.entries) {
-                            if (choice == BrushTool.Eraser) continue
-                            StudioMenuItem(choice.label, close, checked = tool == choice) { tool = choice }
-                        }
-                    }
+                StudioCommandStrip(buttonCount = 7) {
+                    val painting = tool != BrushTool.Eraser && tool != BrushTool.Smudge
+                    StudioIconButton(if (painting) tool.icon else StudioGlyph.Brush, "Brushes",
+                        { showBrushPicker = true }, active = painting)
                     StudioIconButton(StudioGlyph.Eraser, "Eraser", { tool = BrushTool.Eraser },
                         active = tool == BrushTool.Eraser)
+                    StudioIconButton(StudioGlyph.Smudge, "Smudge", { tool = BrushTool.Smudge },
+                        active = tool == BrushTool.Smudge)
                     StudioIconButton(StudioGlyph.Pen, if (penOnly) "Allow finger drawing" else "Pen only",
                         { penOnly = !penOnly }, active = penOnly)
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
@@ -494,6 +497,49 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     }
                 }
                 Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+    if (showBrushPicker) {
+        BrushPicker(tool, select = { tool = it; showBrushPicker = false }, dismiss = { showBrushPicker = false })
+    }
+    if (showRgbPicker) {
+        RgbColorPicker(color, choose = { color = it; showRgbPicker = false }, dismiss = { showRgbPicker = false })
+    }
+    recordingPreview?.let { filename ->
+        val file = remember(filename) { File(recordingPreviews, filename) }
+        if (file.isFile) {
+            RecordingPreview(
+                file, saving = busy, saveError = previewSaveError,
+                save = {
+                    previewSaveError = null
+                    operation {
+                        try {
+                            video = saveInkRecording(context, file).toString()
+                            recordingPreview = null
+                            file.delete()
+                            notify(if (android.os.Build.VERSION.SDK_INT >= 29) {
+                                "Time-lapse saved to Movies/pencilsDown"
+                            } else {
+                                "Time-lapse saved in pencilsDown"
+                            })
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            previewSaveError = error.localizedMessage ?: "The video could not be saved."
+                        }
+                    }
+                },
+                discard = {
+                    recordingPreview = null
+                    previewSaveError = null
+                    file.delete()
+                }
+            )
+        } else {
+            LaunchedEffect(filename) {
+                recordingPreview = null
+                notify("This recording preview is no longer available.")
             }
         }
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.7
+
+- Added tool icons and rendered stroke samples to the brush picker.
+- Added angled pen tips, textured pencils, chisel markers, and a layer-local Smudge tool.
+- Added a custom RGB color picker with exact channel values.
+- Added playback and an explicit save or discard step for time-lapse recordings.
+
 ## 0.1.6
 
 - Expanded the paper to nearly the full drawing area and moved drawing commands into compact icon toolbars.
