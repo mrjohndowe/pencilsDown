@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- Added a live sketch preview to the line thickness dialog before applying changes.
+- Improved pinch-to-zoom and pan responsiveness by reusing the rendered drawing.
+
 ## 0.1.8
 
 - Improved photo sketches to bring out fine, low-contrast lines for tracing.

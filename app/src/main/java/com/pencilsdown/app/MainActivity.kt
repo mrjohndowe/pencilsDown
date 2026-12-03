@@ -30,8 +30,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -46,7 +44,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.Locale
 
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
@@ -210,10 +207,10 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             }
         }
     }
-    fun updateSketch(weight: Float) {
+    fun updateSketch(weight: Float, preview: Bitmap? = null) {
         val reference = photo ?: return
         operation {
-            val result = withContext(Dispatchers.Default) { makeSketch(reference, weight) }
+            val result = preview ?: withContext(Dispatchers.Default) { makeSketch(reference, weight) }
             if (save(draft.copy(sketch = true, sketchWeight = weight))) sketch = result
         }
     }
@@ -441,7 +438,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                                 if (draft.sketch) save(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
                             }
                             if (draft.sketch) {
-                                StudioMenuItem("Sketch line thickness", close, !busy) { showSketchWeight = true }
+                                StudioMenuItem("Sketch line thickness", close, !busy && sketch != null) {
+                                    showSketchWeight = true
+                                }
                             }
                         }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
@@ -543,30 +542,18 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             }
         }
     }
-    if (showSketchWeight && draft.sketch && photo != null) {
-        var sketchWeight by rememberSaveable(draft.sketchWeight) { mutableFloatStateOf(draft.sketchWeight) }
-        AlertDialog(
-            onDismissRequest = { showSketchWeight = false },
-            title = { Text("Sketch line thickness") },
-            text = {
-                Column {
-                    Text(String.format(Locale.getDefault(), "Thickness %.2f", sketchWeight + 1f))
-                    Slider(
-                        value = sketchWeight,
-                        onValueChange = { sketchWeight = quantizeSketchWeight(it) },
-                        steps = (MAX_SKETCH_WEIGHT / SKETCH_WEIGHT_STEP).toInt() - 1,
-                        valueRange = 0f..MAX_SKETCH_WEIGHT,
-                        modifier = Modifier.semantics { contentDescription = "Sketch line thickness" }
-                    )
-                }
+    val sketchPhoto = photo
+    val currentSketch = sketch
+    if (showSketchWeight && draft.sketch && sketchPhoto != null && currentSketch != null) {
+        SketchThicknessDialog(
+            photo = sketchPhoto,
+            currentSketch = currentSketch,
+            currentWeight = draft.sketchWeight,
+            apply = { weight, preview ->
+                showSketchWeight = false
+                if (weight != draft.sketchWeight) updateSketch(weight, preview)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (sketchWeight != draft.sketchWeight) updateSketch(sketchWeight)
-                    showSketchWeight = false
-                }) { Text("Apply") }
-            },
-            dismissButton = { TextButton(onClick = { showSketchWeight = false }) { Text("Cancel") } }
+            dismiss = { showSketchWeight = false }
         )
     }
     renamingLayer?.let { layer ->
