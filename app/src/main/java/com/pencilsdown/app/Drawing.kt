@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RadialGradient
@@ -14,18 +13,25 @@ import kotlin.math.roundToInt
 
 data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
 const val BASE_LAYER_ID = "ink"
-const val MAX_SKETCH_WEIGHT = 4
+const val MAX_SKETCH_WEIGHT = 4f
+const val SKETCH_WEIGHT_STEP = 0.25f
+const val LEGACY_BRUSH_RENDERING = 1
+const val CURRENT_BRUSH_RENDERING = 2
 
-enum class BrushTool(val label: String, val scale: Float, val opacity: Int, val pressureSensitive: Boolean, val sprayFalloff: Float? = null) {
-    Ballpoint("Ballpoint", 1f, 255, true),
-    Fountain("Fountain pen", 1.45f, 245, true),
-    Graphite("Graphite pencil", 0.78f, 155, true),
-    SoftPencil("Soft pencil", 1.3f, 130, true),
-    Marker("Marker", 2.65f, 115, true),
-    Highlighter("Highlighter", 4.1f, 72, true),
-    FineAirbrush("Fine airbrush", 2.8f, 140, true, 0.66f),
-    SoftAirbrush("Soft airbrush", 5.5f, 98, true, 0.34f),
-    Eraser("Eraser", 2.8f, 255, false)
+enum class BrushTool(
+    val label: String, val description: String, val scale: Float, val opacity: Int,
+    val pressureSensitive: Boolean, val sprayFalloff: Float? = null
+) {
+    Ballpoint("Ballpoint", "Smooth, solid lines", 1f, 255, true),
+    Fountain("Fountain pen", "Angled, expressive nib", 1.45f, 245, true),
+    Graphite("Graphite pencil", "Fine paper grain", 0.78f, 155, true),
+    SoftPencil("Soft pencil", "Soft, grainy shading", 1.3f, 130, true),
+    Marker("Marker", "Broad chisel marks", 2.65f, 115, true),
+    Highlighter("Highlighter", "Translucent bands", 4.1f, 72, true),
+    FineAirbrush("Fine airbrush", "Concentrated mist", 2.8f, 140, true, 0.66f),
+    SoftAirbrush("Soft airbrush", "Wide, soft mist", 5.5f, 98, true, 0.34f),
+    Eraser("Eraser", "Removes ink", 2.8f, 255, false),
+    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false)
 }
 
 data class Stroke(
@@ -34,7 +40,8 @@ data class Stroke(
     val points: List<Dot>,
     val layerId: String = BASE_LAYER_ID,
     val tool: BrushTool = BrushTool.Ballpoint,
-    val opacity: Float = 1f
+    val opacity: Float = 1f,
+    val renderVersion: Int = CURRENT_BRUSH_RENDERING
 )
 data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
 data class Draft(
@@ -42,7 +49,7 @@ data class Draft(
     val guide: String = "",
     val hasPhoto: Boolean = false,
     val sketch: Boolean = false,
-    val sketchWeight: Int = 0,
+    val sketchWeight: Float = 0f,
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink"))
 ) {
     fun visibleInk(active: Stroke? = null): List<Stroke> {
@@ -75,25 +82,7 @@ val templates = listOf(
 val followAlong = listOf(Lesson("Draw a flower", "Follow an animated three-step drawing", "flower"))
 val challenges = listOf(Lesson("Something that grows", "Draw something growing where you live", "challenge"))
 
-fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
-    val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-    var start = 0
-    while (start < strokes.size) {
-        var end = start + 1
-        while (end < strokes.size && strokes[end].layerId == strokes[start].layerId) end++
-        val layer = strokes.subList(start, end)
-        if (layer.any { it.tool == BrushTool.Eraser }) {
-            val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
-            paintStrokes(canvas, layer, size, erase)
-            canvas.restoreToCount(checkpoint)
-        } else {
-            paintStrokes(canvas, layer, size, erase)
-        }
-        start = end
-    }
-}
-
-private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, erase: PorterDuffXfermode) {
+internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, erase: PorterDuffXfermode) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
@@ -104,7 +93,8 @@ private fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, era
         val width = stroke.width * size * tool.scale
         paint.color = stroke.color
         val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
-        if (tool != BrushTool.Eraser && coverage == 0) continue
+        if (tool == BrushTool.Smudge || (tool != BrushTool.Eraser && coverage == 0)) continue
+        if (stroke.renderVersion >= CURRENT_BRUSH_RENDERING && paintSpecialBrush(canvas, stroke, size, width)) continue
         if (tool.sprayFalloff != null) {
             val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null
             paintSpray(canvas, stroke, size, width, tool.sprayFalloff)
@@ -244,14 +234,71 @@ fun inkFrame(strokes: List<Stroke>, includedPoints: Int): List<Stroke> {
         for (stroke in strokes) {
             if (remaining <= 0) break
             val count = minOf(remaining, stroke.points.size)
-            if (count > 0) add(stroke.copy(points = stroke.points.take(count)))
+            if (count == stroke.points.size && count > 0) add(stroke)
+            else if (count > 0) add(stroke.copy(points = stroke.points.take(count)))
             remaining -= count
         }
     }
 }
 
+internal fun quantizeSketchWeight(weight: Float): Float {
+    if (!weight.isFinite()) return 0f
+    return (weight.coerceIn(0f, MAX_SKETCH_WEIGHT) / SKETCH_WEIGHT_STEP).roundToInt() * SKETCH_WEIGHT_STEP
+}
+
 fun pencilGray(center: Int, blurred: Int): Int =
     if (blurred == 0) 255 else (center * 255 / blurred).coerceIn(0, 255)
+
+internal fun sketchLines(gray: IntArray, width: Int, height: Int): IntArray {
+    val stride = width + 1
+    val sums = IntArray(stride * (height + 1))
+    for (y in 1..height) {
+        var rowSum = 0
+        for (x in 1..width) {
+            rowSum += gray[(y - 1) * width + x - 1]
+            sums[y * stride + x] = rowSum + sums[(y - 1) * stride + x]
+        }
+    }
+
+    fun meanAt(x: Int, y: Int, radius: Int): Int {
+        val left = maxOf(0, x - radius)
+        val top = maxOf(0, y - radius)
+        val right = minOf(width, x + radius + 1)
+        val bottom = minOf(height, y + radius + 1)
+        val sum = sums[bottom * stride + right] - sums[top * stride + right] -
+            sums[bottom * stride + left] + sums[top * stride + left]
+        return sum / ((right - left) * (bottom - top))
+    }
+
+    val shortEdge = minOf(width, height)
+    val outlineRadius = maxOf(3, shortEdge / 65)
+    val detailRadius = maxOf(2, shortEdge / 300)
+    val tones = IntArray(gray.size)
+    for (y in 0 until height) for (x in 0 until width) {
+        val index = y * width + x
+        val center = gray[index]
+        val outline = pencilGray(center, meanAt(x, y, outlineRadius))
+        // Boost faint details near each pixel above a small noise floor.
+        val detailContrast = (meanAt(x, y, detailRadius) - center - 2).coerceAtLeast(0)
+        val detail = (255 - detailContrast * 8).coerceAtLeast(0)
+        tones[index] = minOf(outline, detail)
+    }
+    return tones
+}
+
+internal fun thickenSketch(tones: IntArray, width: Int, height: Int, radius: Float): IntArray {
+    val whole = radius.toInt()
+    val fraction = radius - whole
+    val thinner = thickenSketch(tones, width, height, whole)
+    if (fraction == 0f) return thinner
+
+    // Blend the next ring of pixels to give quarter steps visible subpixel coverage.
+    val thicker = thickenSketch(tones, width, height, whole + 1)
+    for (index in thicker.indices) {
+        thicker[index] = (thinner[index] + (thicker[index] - thinner[index]) * fraction).roundToInt()
+    }
+    return thicker
+}
 
 
 // Expand darker tones in two passes to thicken lines in the generated sketch.

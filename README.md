@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.6. Open the drawing options menu to see the installed version.
+pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.8. Open the drawing options menu to see the installed version.
 
 ## Build and install
 
@@ -25,13 +25,13 @@ On Windows, if Java reports a certificate error and your network certificate is 
 
 ## Drawing and local community
 
-- Draw with touch or stylus, or enable Pen only to keep finger touches from making strokes. Choose a ballpoint, fountain pen, graphite pencil, soft pencil, marker, highlighter, fine airbrush, or soft airbrush. The pens, pencils, markers, and airbrushes vary their width with pressure when the stylus and device support it.
+- Draw with touch or stylus, or turn on Pen only to use a stylus for ink. Open Brushes to see an icon and a stroke sample for each tool. The fountain pen uses an angled nib, the pencils have distinct grain, the marker and highlighter use broad tips, and the two airbrushes have different falloff.
 - Pinch to zoom and drag with two fingers to pan. Tap the zoom percentage to change or reset zoom. Use Undo and Redo in the top toolbar for the selected layer. Use Focus canvas to hide or restore the floating panels.
 - Tap the Layers icon in the top toolbar to open or hide the right panel. Tap a thumbnail to select its layer, tap the eye to toggle visibility, and tap the lock to protect its strokes. Hold a thumbnail to move, rename, or delete its layer.
-- Use the left rail to control brush or eraser size, ink opacity, and color. Select Brushes or Pen only in the bottom toolbar. Open existing drafts from the top toolbar, and use the drawing options menu to create a draft, save, post, or clear the selected layer.
+- Use the left rail to control size, opacity, and color. Tap the color swatch and choose RGB color to enter or slide the red, green, and blue channels from 0 to 255. Smudge drags existing ink within the selected layer. Its strength follows the opacity slider, and Undo removes the last smudge on that layer.
 - Explore includes two coloring pages, two composition templates, a flower video lesson with step-by-step tracing, and a drawing challenge prompt.
-- Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a pencil-style grayscale sketch on-device. Use Sketch line thickness to adjust the generated lines. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
-- Record on the bottom toolbar captures new ink on visible layers. Stop recording automatically saves a separate H.264 MP4 in Movies/pencilsDown on Android 10 or later. On earlier Android devices the recording is saved in the app. Share video and Save a copy let you send it or copy it to a location you choose. Save drawing writes a PNG of the current ink. The recorder receives stroke vectors only. Imported photos, sketch guides, coloring pages, templates, lesson media, and ink drawn before recording are excluded.
+- Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a grayscale sketch with fine details for tracing. Use Sketch line thickness to adjust the generated lines from 1.00 to 5.00 in 0.25 steps. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
+- Record captures new ink on visible layers. Stop opens a playable preview. Choose Save video to keep the H.264 MP4 or Discard to return to your drawing. Saved recordings go to Movies/pencilsDown on Android 10 or later and to app storage on earlier devices. Share video and Save a copy are available from Drawing options after saving. Recordings use only new ink strokes. Save drawing exports a PNG of the current ink.
 - Post locally renders pen strokes as a PNG and adds them to Trending Works. The preview includes sample artists, likes, comments, and follows that persist on the device.
 - Photo import and export use Android's document picker and Android sharing. This build declares no broad storage permission.
 

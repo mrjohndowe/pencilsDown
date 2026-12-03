@@ -25,12 +25,13 @@ class DraftStore(directory: File) {
                             point.optDouble("pressure", 1.0).toFloat().coerceIn(0f, 1f))
                     }, stroke.optString("layer", BASE_LAYER_ID),
                     BrushTool.entries.firstOrNull { it.name == stroke.optString("tool") } ?: BrushTool.Ballpoint,
-                    stroke.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f))
+                    stroke.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
+                    stroke.optInt("renderVersion", LEGACY_BRUSH_RENDERING))
             },
             guide = json.optString("guide"),
             hasPhoto = json.optBoolean("photo"),
             sketch = json.optBoolean("sketch"),
-            sketchWeight = json.optInt("sketchWeight").coerceIn(0, MAX_SKETCH_WEIGHT),
+            sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
                     layer.optBoolean("locked", false))
@@ -47,7 +48,7 @@ class DraftStore(directory: File) {
             }
             ink.put(JSONObject().put("color", stroke.color).put("width", stroke.width.toDouble())
                 .put("points", points).put("layer", stroke.layerId).put("tool", stroke.tool.name)
-                .put("opacity", stroke.opacity.toDouble()))
+                .put("opacity", stroke.opacity.toDouble()).put("renderVersion", stroke.renderVersion))
         }
         val layers = JSONArray()
         for (layer in draft.layers) layers.put(
@@ -55,7 +56,7 @@ class DraftStore(directory: File) {
                 .put("visible", layer.visible).put("locked", layer.locked)
         )
         val json = JSONObject().put("layers", layers).put("ink", ink).put("guide", draft.guide)
-            .put("photo", draft.hasPhoto).put("sketch", draft.sketch).put("sketchWeight", draft.sketchWeight)
+            .put("photo", draft.hasPhoto).put("sketch", draft.sketch).put("sketchWeight", draft.sketchWeight.toDouble())
         val output = document.startWrite()
         try {
             output.write(json.toString().encodeToByteArray())
@@ -113,37 +114,18 @@ class LocalPhoto(private val context: Context, directory: File) {
     }
 }
 
-fun makeSketch(bitmap: Bitmap, weight: Int): Bitmap {
+fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap {
     val w = bitmap.width
     val h = bitmap.height
-    val pixels = IntArray(w * h)
-    bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-    val gray = IntArray(pixels.size) {
-        val c = pixels[it]
-        (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
+    val gray = IntArray(w * h)
+    bitmap.getPixels(gray, 0, w, 0, 0, w, h)
+    for (i in gray.indices) {
+        val color = gray[i]
+        gray[i] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100
     }
-    val stride = w + 1
-    val sums = IntArray(stride * (h + 1))
-    for (y in 1..h) {
-        var row = 0
-        for (x in 1..w) {
-            row += gray[(y - 1) * w + x - 1]
-            sums[y * stride + x] = row + sums[(y - 1) * stride + x]
-        }
-    }
-    val radius = maxOf(3, minOf(w, h) / 65)
-    for (y in 0 until h) for (x in 0 until w) {
-        val left = maxOf(0, x - radius)
-        val top = maxOf(0, y - radius)
-        val right = minOf(w, x + radius + 1)
-        val bottom = minOf(h, y + radius + 1)
-        val sum = sums[bottom * stride + right] - sums[top * stride + right] -
-            sums[bottom * stride + left] + sums[top * stride + left]
-        val mean = sum / ((right - left) * (bottom - top))
-        pixels[y * w + x] = pencilGray(gray[y * w + x], mean)
-    }
-    val thickness = if (weight == 0) 0 else maxOf(weight, minOf(w, h) * weight / 600)
-    val sketch = thickenSketch(pixels, w, h, thickness)
+    val tones = sketchLines(gray, w, h)
+    val thickness = weight * maxOf(1f, minOf(w, h) / 600f)
+    val sketch = thickenSketch(tones, w, h, thickness)
     for (i in sketch.indices) {
         val tone = sketch[i]
         sketch[i] = Color.rgb(tone, tone, tone)
