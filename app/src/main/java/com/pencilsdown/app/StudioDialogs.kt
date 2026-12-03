@@ -31,10 +31,92 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private data class SketchThicknessPreview(val weight: Float, val bitmap: Bitmap)
+
+@Composable
+internal fun SketchThicknessDialog(
+    photo: Bitmap,
+    currentSketch: Bitmap,
+    currentWeight: Float,
+    apply: (Float, Bitmap) -> Unit,
+    dismiss: () -> Unit
+) {
+    var weight by rememberSaveable(currentWeight) { mutableFloatStateOf(currentWeight) }
+    var preview by remember(currentSketch, currentWeight) {
+        mutableStateOf(SketchThicknessPreview(currentWeight, currentSketch))
+    }
+    var previewFailed by remember(photo) { mutableStateOf(false) }
+
+    LaunchedEffect(photo, currentSketch, currentWeight) {
+        var prepared: PhotoSketch? = null
+        snapshotFlow { weight }.collectLatest { requestedWeight ->
+            previewFailed = false
+            if (requestedWeight == currentWeight) {
+                preview = SketchThicknessPreview(currentWeight, currentSketch)
+                return@collectLatest
+            }
+
+            delay(100)
+            try {
+                val renderer = prepared ?: withContext(Dispatchers.Default) { PhotoSketch(photo) }
+                    .also { prepared = it }
+                val bitmap = withContext(Dispatchers.Default) { renderer.render(requestedWeight) }
+                preview = SketchThicknessPreview(requestedWeight, bitmap)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                previewFailed = true
+            }
+        }
+    }
+
+    val ready = preview.weight == weight
+    val previewImage = remember(preview.bitmap) { preview.bitmap.asImageBitmap() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Sketch line thickness") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(String.format(Locale.getDefault(), "Thickness %.2f", weight + 1f))
+                Slider(
+                    value = weight,
+                    onValueChange = { weight = quantizeSketchWeight(it) },
+                    steps = (MAX_SKETCH_WEIGHT / SKETCH_WEIGHT_STEP).toInt() - 1,
+                    valueRange = 0f..MAX_SKETCH_WEIGHT,
+                    modifier = Modifier.semantics { contentDescription = "Sketch line thickness" }
+                )
+                Box(Modifier.fillMaxWidth().height(224.dp).clip(RoundedCornerShape(9.dp)).background(Color(PAPER))) {
+                    Image(previewImage, "Sketch preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (!ready && !previewFailed) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(20.dp)
+                                .semantics { contentDescription = "Updating sketch preview" },
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+                if (previewFailed) {
+                    Text("Could not update the sketch preview.", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { apply(preview.weight, preview.bitmap) }, enabled = ready) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
+}
 
 internal val BrushTool.icon: StudioGlyph
     get() = when (this) {

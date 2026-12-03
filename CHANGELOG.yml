@@ -1,0 +1,54 @@
+project: pencilsDown
+releases:
+  - version: "0.1.9"
+    changes:
+      - "Added a live sketch preview to the line thickness dialog before applying changes."
+      - "Improved pinch-to-zoom and pan responsiveness by reusing the rendered drawing."
+
+  - version: "0.1.8"
+    changes:
+      - "Improved photo sketches to bring out fine, low-contrast lines for tracing."
+      - "Added quarter-step sketch line thickness from 1.00 to 5.00."
+
+  - version: "0.1.7"
+    changes:
+      - "Added tool icons and rendered stroke samples to the brush picker."
+      - "Added angled pen tips, textured pencils, chisel markers, and a layer-local Smudge tool."
+      - "Added a custom RGB color picker with exact channel values."
+      - "Added playback and an explicit save or discard step for time-lapse recordings."
+
+  - version: "0.1.6"
+    changes:
+      - "Expanded the paper to nearly the full drawing area and moved drawing commands into compact icon toolbars."
+      - "Added floating brush sliders and a narrower layer panel with square thumbnails, plus a focus button that hides both panels."
+
+  - version: "0.1.5"
+    changes:
+      - "Added a canvas-first drawing workspace with a top toolbar, a brush control rail, and a row of drawing tools."
+      - "Added a collapsible right-side Layers panel with thumbnails, visibility controls, and layer locking."
+
+  - version: "0.1.4"
+    changes:
+      - "Added a dark splash screen with the pencilsDown logo and the app version beneath the studio title."
+
+  - version: "0.1.3"
+    changes:
+      - "Added ink opacity to the Colors menu, plus a highlighter and fine and soft airbrushes."
+      - "Added explicit recording controls that automatically save each finished time-lapse as a separate MP4."
+
+  - version: "0.1.2"
+    changes:
+      - "Added canvas zoom and pan, visible ink layers, selectable sketch line thickness, and a Record button above the canvas."
+      - "Added stylus-only drawing with five pressure-sensitive pen, pencil, and marker tools."
+      - "Added a layer-specific eraser and a collapsible color menu."
+      - "Show full-color reference photos at full opacity."
+
+  - version: "0.1.1"
+    changes:
+      - "Build and test the Android app on GitHub Actions for pull requests and updates to main."
+      - "Publish an installable debug APK and SHA-256 checksum as a GitHub prerelease after a successful build."
+
+  - version: "0.1.0"
+    changes:
+      - "Added the dark-mode drawing studio, local drafts, coloring pages, templates, video lesson, drawing challenge, photo-to-sketch conversion, and ink-only MP4 export."
+      - "Added an on-device community preview for posts, likes, comments, and follows."

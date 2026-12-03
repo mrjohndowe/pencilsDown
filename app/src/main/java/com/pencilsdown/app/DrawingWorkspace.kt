@@ -32,7 +32,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -392,7 +394,9 @@ internal fun DrawingPad(
     val update by rememberUpdatedState(onActive)
     val complete by rememberUpdatedState(onStroke)
     val inkRenderer = remember { InkRenderer() }
+    val visibleInk = remember(draft, active) { draft.visibleInk(active) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
     var panY by rememberSaveable { mutableFloatStateOf(0f) }
     var edge by remember { mutableIntStateOf(0) }
@@ -411,7 +415,7 @@ internal fun DrawingPad(
         val side = (minOf(maxWidth, maxHeight) - 8.dp).coerceAtLeast(0.dp)
         val shape = RoundedCornerShape(5.dp)
         if (side > 0.dp) {
-            Canvas(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
+            Box(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
                 .onSizeChanged { edge = it.width }
                 .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
@@ -477,13 +481,18 @@ internal fun DrawingPad(
                         }
                     }
                 }) {
-                val canvas = drawContext.canvas.nativeCanvas
-                canvas.save()
-                canvas.translate(panX * size.width, panY * size.height)
-                canvas.scale(zoom, zoom)
-                paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
-                inkRenderer.draw(canvas, draft.visibleInk(active), size.width, active)
-                canvas.restore()
+                // Keep touch coordinates on the fixed viewport and transform the drawing layer.
+                Canvas(Modifier.matchParentSize().graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    translationX = panX * size.width
+                    translationY = panY * size.height
+                    scaleX = zoom
+                    scaleY = zoom
+                }) {
+                    val canvas = drawContext.canvas.nativeCanvas
+                    paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
+                    inkRenderer.draw(canvas, visibleInk, size.width, active)
+                }
             }
         }
         val status = when {
@@ -503,7 +512,7 @@ internal fun DrawingPad(
         if (!focused) {
             StudioPopup(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp), anchor = { open ->
                 TextButton(onClick = open, modifier = Modifier.semantics { contentDescription = "Canvas zoom" }) {
-                    Text("${(zoom * 100).roundToInt()}%")
+                    Text("$zoomPercent%")
                 }
             }) { close ->
                 StudioMenuItem("Zoom in", close, zoom < 6f) { transform(zoom * 1.5f, Offset(edge / 2f, edge / 2f)) }

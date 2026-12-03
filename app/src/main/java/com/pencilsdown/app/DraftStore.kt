@@ -114,24 +114,32 @@ class LocalPhoto(private val context: Context, directory: File) {
     }
 }
 
-fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap {
-    val w = bitmap.width
-    val h = bitmap.height
-    val gray = IntArray(w * h)
-    bitmap.getPixels(gray, 0, w, 0, 0, w, h)
-    for (i in gray.indices) {
-        val color = gray[i]
-        gray[i] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100
+internal class PhotoSketch(bitmap: Bitmap) {
+    private val width = bitmap.width
+    private val height = bitmap.height
+    private val tones = run {
+        val gray = IntArray(width * height)
+        bitmap.getPixels(gray, 0, width, 0, 0, width, height)
+        for (index in gray.indices) {
+            val color = gray[index]
+            gray[index] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100
+        }
+        sketchLines(gray, width, height)
     }
-    val tones = sketchLines(gray, w, h)
-    val thickness = weight * maxOf(1f, minOf(w, h) / 600f)
-    val sketch = thickenSketch(tones, w, h, thickness)
-    for (i in sketch.indices) {
-        val tone = sketch[i]
-        sketch[i] = Color.rgb(tone, tone, tone)
+
+    fun render(weight: Float): Bitmap {
+        val thickness = weight * maxOf(1f, minOf(width, height) / 600f)
+        val lines = thickenSketch(tones, width, height, thickness)
+        val pixels = if (lines === tones) lines.copyOf() else lines
+        for (index in pixels.indices) {
+            val tone = pixels[index]
+            pixels[index] = Color.rgb(tone, tone, tone)
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
-    return Bitmap.createBitmap(sketch, w, h, Bitmap.Config.ARGB_8888)
 }
+
+fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
 
 
 data class DraftEntry(val id: String, val edited: Long)
