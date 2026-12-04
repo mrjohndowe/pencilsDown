@@ -17,6 +17,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -26,18 +27,42 @@ import java.io.File
 
 private const val SIZE = 480
 private const val FPS = 24
+private val timeLapseDispatcher = drawingExecutor("pencilsDown-time-lapse").asCoroutineDispatcher()
 const val PAPER = 0xfffaf6eb.toInt()
 
+internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
+    val activeSteps = IntArray(strokes.sumOf { it.points.size })
+    var steps = 0
+    var includedPoints = 0
+    for (stroke in strokes) {
+        var previous: Dot? = null
+        for (point in stroke.points) {
+            if (previous == null || previous.x != point.x || previous.y != point.y) steps++
+            includedPoints++
+            // Retain pressure changes in the drawing while advancing playback only on movement.
+            activeSteps[steps - 1] = includedPoints
+            previous = point
+        }
+    }
+
+    if (steps == 0) return IntArray(0)
+    // A second timed sample gives a single tap a playable clip duration.
+    if (steps == 1) return intArrayOf(includedPoints, includedPoints)
+    val frames = (steps / 3).coerceIn(FPS, FPS * 25).coerceAtMost(steps)
+    return IntArray(frames) { frame ->
+        val step = (frame.toLong() * (steps - 1) / (frames - 1)).toInt()
+        activeSteps[step]
+    }
+}
+
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) {
+suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) = withContext(timeLapseDispatcher) {
     val coroutine = currentCoroutineContext()
     val replay = strokes.filter { it.points.isNotEmpty() }
     val inkRenderer = InkRenderer()
     val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
-    val points = replay.sumOf { it.points.size }
-    require(points > 0)
-    val movingFrames = (points / 3).coerceIn(FPS, FPS * 25)
-    val totalFrames = movingFrames + FPS
+    val framePoints = timeLapseFramePoints(replay)
+    require(framePoints.isNotEmpty())
     val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val pixels = IntArray(SIZE * SIZE)
@@ -61,16 +86,15 @@ suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List
         var lastProgress = android.os.SystemClock.elapsedRealtime()
         while (!done) {
             coroutine.ensureActive()
-            if (frame <= totalFrames) {
+            if (frame <= framePoints.size) {
                 val input = codec.dequeueInputBuffer(5_000)
                 if (input >= 0) {
                     val pts = frame * 1_000_000L / FPS
-                    if (frame == totalFrames) {
+                    if (frame == framePoints.size) {
                         codec.queueInputBuffer(input, 0, 0, pts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     } else {
                         canvas.drawColor(PAPER)
-                        val count = (points.toLong() * frame / (movingFrames - 1)).coerceAtMost(points.toLong()).toInt()
-                        val frameInk = inkFrame(replay, count)
+                        val frameInk = inkFrame(replay, framePoints[frame])
                         val partial = frameInk.lastOrNull()?.takeUnless { it === replay[frameInk.lastIndex] }
                         inkRenderer.draw(canvas, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, SIZE.toFloat(), partial)
                         bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)

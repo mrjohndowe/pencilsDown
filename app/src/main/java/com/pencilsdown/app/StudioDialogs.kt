@@ -41,6 +41,36 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@Composable
+internal fun StudioAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    properties: DialogProperties = DialogProperties()
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        title = title,
+        text = text,
+        confirmButton = {
+            PenDialogInput()
+            confirmButton()
+        },
+        dismissButton = dismissButton,
+        properties = properties
+    )
+}
+
+@Composable
+internal fun StudioDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismissRequest) {
+        PenDialogInput()
+        content()
+    }
+}
+
 private data class SketchThicknessPreview(val weight: Float, val bitmap: Bitmap)
 
 @Composable
@@ -82,7 +112,7 @@ internal fun SketchThicknessDialog(
 
     val ready = preview.weight == weight
     val previewImage = remember(preview.bitmap) { preview.bitmap.asImageBitmap() }
-    AlertDialog(
+    StudioAlertDialog(
         onDismissRequest = dismiss,
         title = { Text("Sketch line thickness") },
         text = {
@@ -134,7 +164,7 @@ internal val BrushTool.icon: StudioGlyph
 
 @Composable
 internal fun BrushPicker(selected: BrushTool, select: (BrushTool) -> Unit, dismiss: () -> Unit) {
-    Dialog(onDismissRequest = dismiss) {
+    StudioDialog(onDismissRequest = dismiss) {
         val colors = MaterialTheme.colorScheme
         Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
             Column(Modifier.fillMaxWidth().heightIn(max = 576.dp).padding(10.dp)) {
@@ -213,7 +243,7 @@ internal fun RgbColorPicker(ink: Int, choose: (Int) -> Unit, dismiss: () -> Unit
     val rgb = if (channels.all { it != null }) {
         android.graphics.Color.rgb(requireNotNull(channels[0]), requireNotNull(channels[1]), requireNotNull(channels[2]))
     } else null
-    AlertDialog(
+    StudioAlertDialog(
         onDismissRequest = dismiss,
         title = { Text("RGB color") },
         text = {
@@ -268,10 +298,10 @@ internal fun RecordingPreview(
     var finished by remember(file) { mutableStateOf(false) }
     var playbackError by remember(file) { mutableStateOf(false) }
 
-    AlertDialog(
+    StudioAlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-        title = { Text("Recording preview") },
+        title = { Text("Time-lapse preview") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(Color(PAPER)),

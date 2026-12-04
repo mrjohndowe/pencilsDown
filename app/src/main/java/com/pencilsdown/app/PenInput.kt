@@ -1,0 +1,205 @@
+package com.pencilsdown.app
+
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.Window
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+
+internal val LocalPenOnly = staticCompositionLocalOf { false }
+
+internal enum class ContactKind { Pen, Finger, Other }
+internal data class Contact(val id: Int, val kind: ContactKind)
+internal enum class ContactChange { Press, Move, Release, Cancel }
+internal enum class TouchAction { Down, PointerDown, Move, PointerUp, Up, Cancel }
+internal data class TouchDelivery(val action: TouchAction, val pointers: List<Int>, val changed: Int? = null)
+
+internal class PenTouchSequence {
+    private var delivered = emptyList<Int>()
+    private var usingPen = false
+
+    fun reset() {
+        delivered = emptyList()
+        usingPen = false
+    }
+
+    fun advance(contacts: List<Contact>, change: ContactChange, changed: Int? = null): List<TouchDelivery> {
+        if (change == ContactChange.Cancel) {
+            val cancel = delivered.takeIf { it.isNotEmpty() }?.let { TouchDelivery(TouchAction.Cancel, it) }
+            reset()
+            return listOfNotNull(cancel)
+        }
+
+        val pressed = if (change == ContactChange.Release) contacts.filterNot { it.id == changed } else contacts
+        val pens = pressed.filter { it.kind == ContactKind.Pen }
+        val pen = pens.firstOrNull { usingPen && it.id in delivered } ?: pens.firstOrNull()
+        val fingers = pressed.filter { it.kind == ContactKind.Finger }
+        val continuingTouches = delivered.isNotEmpty() && !usingPen
+        val newFinger = change == ContactChange.Press && fingers.any { it.id == changed }
+        val wanted = when {
+            pen != null -> listOf(pen.id)
+            fingers.size >= 2 && (continuingTouches || newFinger) -> fingers.map { it.id }
+            else -> emptyList()
+        }
+
+        return buildList {
+            if (pen != null && continuingTouches) {
+                // Cancel a touch gesture when the pen takes over so a resting finger cannot click.
+                add(TouchDelivery(TouchAction.Cancel, delivered))
+                delivered = emptyList()
+            }
+
+            val released = delivered.filterNot { it in wanted }.sortedBy { it != changed }
+            for (id in released) {
+                val action = if (delivered.size == 1) TouchAction.Up else TouchAction.PointerUp
+                add(TouchDelivery(action, delivered, id))
+                delivered = delivered - id
+            }
+            for (id in wanted) {
+                if (id in delivered) continue
+                val action = if (delivered.isEmpty()) TouchAction.Down else TouchAction.PointerDown
+                delivered = delivered + id
+                add(TouchDelivery(action, delivered, id))
+            }
+            if (isEmpty() && change == ContactChange.Move && delivered.isNotEmpty()) {
+                add(TouchDelivery(TouchAction.Move, delivered))
+            }
+            usingPen = pen != null
+        }
+    }
+}
+
+internal class PenInputFilter {
+    private val sequence = PenTouchSequence()
+    private var filtering = false
+    private var downTime = 0L
+
+    fun dispatch(event: MotionEvent, penOnly: Boolean, forward: (MotionEvent) -> Boolean): Boolean {
+        if (penOnly && event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+            val indices = 0 until event.pointerCount
+            val qualified = event.hasPenContact() || indices.count { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER } >= 2
+            return !qualified || forward(event)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            filtering = penOnly
+            sequence.reset()
+        }
+        if (!filtering) return forward(event)
+        val change = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> ContactChange.Press
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> ContactChange.Release
+            MotionEvent.ACTION_MOVE -> ContactChange.Move
+            MotionEvent.ACTION_CANCEL -> ContactChange.Cancel
+            else -> return true
+        }
+        val changed = when (change) {
+            ContactChange.Press, ContactChange.Release -> event.getPointerId(event.actionIndex)
+            else -> null
+        }
+        val contacts = List(event.pointerCount) { index ->
+            val kind = when (event.getToolType(index)) {
+                MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> ContactKind.Pen
+                MotionEvent.TOOL_TYPE_FINGER -> ContactKind.Finger
+                else -> ContactKind.Other
+            }
+            Contact(event.getPointerId(index), kind)
+        }
+        for (delivery in sequence.advance(contacts, change, changed)) {
+            send(event, delivery, forward)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || change == ContactChange.Cancel) filtering = false
+        return true
+    }
+
+    private fun send(event: MotionEvent, delivery: TouchDelivery, forward: (MotionEvent) -> Boolean) {
+        val action = when (delivery.action) {
+            TouchAction.Down -> MotionEvent.ACTION_DOWN
+            TouchAction.Up -> MotionEvent.ACTION_UP
+            TouchAction.Move -> MotionEvent.ACTION_MOVE
+            TouchAction.Cancel -> MotionEvent.ACTION_CANCEL
+            TouchAction.PointerDown, TouchAction.PointerUp -> {
+                val base = if (delivery.action == TouchAction.PointerDown) {
+                    MotionEvent.ACTION_POINTER_DOWN
+                } else MotionEvent.ACTION_POINTER_UP
+                val index = delivery.pointers.indexOf(requireNotNull(delivery.changed))
+                base or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+            }
+        }
+        if (delivery.action == TouchAction.Down) downTime = event.eventTime
+        val indices = delivery.pointers.map(event::findPointerIndex)
+        if (action == event.action && downTime == event.downTime &&
+            indices.size == event.pointerCount && indices.indices.all { indices[it] == it }) {
+            forward(event)
+            return
+        }
+
+        val filtered = if (delivery.action == TouchAction.Cancel) {
+            MotionEvent.obtain(event).apply { this.action = MotionEvent.ACTION_CANCEL }
+        } else {
+            val properties = Array(indices.size) { index ->
+                MotionEvent.PointerProperties().also { event.getPointerProperties(indices[index], it) }
+            }
+            // Compose reads both screen and window positions when hit-testing a dialog.
+            val windowX = event.rawX - event.x
+            val windowY = event.rawY - event.y
+            val coordinates = Array(indices.size) { index ->
+                MotionEvent.PointerCoords().also {
+                    event.getPointerCoords(indices[index], it)
+                    it.x += windowX
+                    it.y += windowY
+                }
+            }
+            MotionEvent.obtain(
+                downTime, event.eventTime, action, indices.size, properties, coordinates,
+                event.metaState, event.buttonState, event.xPrecision, event.yPrecision,
+                event.deviceId, event.edgeFlags, event.source, event.flags
+            ).apply { offsetLocation(-windowX, -windowY) }
+        }
+        try {
+            forward(filtered)
+        } finally {
+            filtered.recycle()
+        }
+    }
+}
+
+private fun MotionEvent.hasPenContact(): Boolean = (0 until pointerCount).any {
+    val tool = getToolType(it)
+    tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+}
+
+internal fun MotionEvent.isOtherPointerMotion(): Boolean =
+    isFromSource(InputDevice.SOURCE_CLASS_POINTER) && !hasPenContact()
+
+@Composable
+internal fun PenDialogInput() {
+    val view = LocalView.current
+    val penOnly by rememberUpdatedState(LocalPenOnly.current)
+    val window = remember(view) {
+        generateSequence(view.parent) { it.parent }
+            .filterIsInstance<DialogWindowProvider>()
+            .firstOrNull()?.window
+    }
+    DisposableEffect(window) {
+        val original = window?.callback
+        if (window == null || original == null) return@DisposableEffect onDispose {}
+        val filter = PenInputFilter()
+        val callback = object : Window.Callback by original {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+                filter.dispatch(event, penOnly, original::dispatchTouchEvent)
+
+            override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+                (penOnly && event.isOtherPointerMotion()) || original.dispatchGenericMotionEvent(event)
+        }
+        window.callback = callback
+        onDispose {
+            if (window.callback === callback) window.callback = original
+        }
+    }
+}

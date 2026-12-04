@@ -11,8 +11,8 @@ android {
         applicationId = "com.pencilsdown.app"
         minSdk = 23
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 13
+        versionName = "0.1.12"
     }
     buildFeatures {
         buildConfig = true

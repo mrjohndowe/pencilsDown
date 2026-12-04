@@ -22,6 +22,35 @@ class DrawingTest {
         assertEquals(listOf(first, second), inkFrame(listOf(first, second), 10))
     }
 
+    @Test fun timeLapseSkipsStationarySamplesWithoutLosingPressure() {
+        val start = Dot(0f, 0f, 0.3f)
+        val end = Dot(0.5f, 0.5f)
+        val heldStroke = first.copy(points = listOf(start, start.copy(pressure = 0.8f), end, end))
+        val strokes = listOf(heldStroke, second)
+
+        val frames = timeLapseFramePoints(strokes)
+
+        assertArrayEquals(intArrayOf(2, 4, 5, 6), frames)
+        assertEquals(listOf(heldStroke.copy(points = heldStroke.points.take(2))), inkFrame(strokes, frames.first()))
+        assertEquals(strokes, inkFrame(strokes, frames.last()))
+    }
+
+    @Test fun timeLapseShowsTheFirstAndLastMarksAtTheFrameLimit() {
+        val longStroke = first.copy(points = List(3601) { Dot(it / 3600f, 0.5f) })
+        val frames = timeLapseFramePoints(listOf(longStroke))
+
+        assertEquals(600, frames.size)
+        assertEquals(1, frames.first())
+        assertEquals(longStroke.points.size, frames.last())
+        assertTrue((1 until frames.size).all { frames[it] > frames[it - 1] })
+    }
+
+    @Test fun timeLapseCanPlayASingleMark() {
+        assertArrayEquals(intArrayOf(), timeLapseFramePoints(emptyList()))
+        val dot = first.copy(points = first.points.take(1))
+        assertArrayEquals(intArrayOf(1, 1), timeLapseFramePoints(listOf(dot)))
+    }
+
     @Test fun sketchMakesUniformAreasLightAndEdgesDark() {
         assertEquals(255, pencilGray(180, 180))
         assertEquals(255, pencilGray(0, 0))
@@ -68,6 +97,7 @@ class DrawingTest {
             layers = listOf(InkLayer(BASE_LAYER_ID, "Ink"), InkLayer("hidden", "Hidden", false), InkLayer("front", "Front")))
         val pending = first.copy(tool = BrushTool.Graphite)
         assertEquals(listOf(second, pending, front), draft.visibleInk(pending))
+        assertEquals(listOf(front, second), draft.recordedInk(0))
         assertEquals(listOf(second), draft.recordedInk(1))
     }
 
