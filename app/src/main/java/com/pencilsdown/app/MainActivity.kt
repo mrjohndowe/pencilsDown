@@ -40,6 +40,7 @@ import com.pencilsdown.app.social.Post
 import com.pencilsdown.app.social.SocialRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -49,6 +50,7 @@ import java.io.File
 
 private const val RECENT_INK_LIMIT = 8
 private const val PEN_HOVER_CURSOR_PREF = "pen_hover_cursor"
+private const val LAST_BRUSH_PREF = "last_brush"
 
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
@@ -75,11 +77,21 @@ class MainActivity : ComponentActivity() {
                         val folder = remember { library.directory(selected) }
                         val store = remember { DraftStore(folder) }
                         val photos = remember { LocalPhoto(this, folder) }
-                        Studio(
-                            store, photos, community, community::installExamples, library, selected,
-                            selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
-                            togglePenOnly = { penOnly = !penOnly }
-                        )
+                        val restored by produceState<Result<Draft>?>(null, store) {
+                            value = withContext(Dispatchers.IO) { runCatching { store.load() } }
+                        }
+                        val loadedDraft = restored
+                        if (loadedDraft == null) {
+                            Box(Modifier.fillMaxSize().background(StudioMat), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        } else {
+                            Studio(
+                                store, loadedDraft, photos, community, community::installExamples, library, selected,
+                                selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
+                                togglePenOnly = { penOnly = !penOnly }
+                            )
+                        }
                     }
                 }
             }
@@ -100,12 +112,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepository, seed: () -> Unit,
+private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhoto, community: SocialRepository, seed: () -> Unit,
     library: DraftLibrary, selectedDraft: String, selectDraft: (String?) -> Unit, togglePenOnly: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
-    val restored = remember { runCatching { store.load() } }
     var draft by remember { mutableStateOf(restored.getOrDefault(Draft())) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var sketch by remember { mutableStateOf<Bitmap?>(null) }
@@ -117,9 +128,14 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     val opacitySlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = 0f..1f)) {
         SliderState(value = 1f)
     }
-    var tool by rememberSaveable { mutableStateOf(BrushTool.Ballpoint) }
     val penOnly = LocalPenOnly.current
     val studioSettings = remember(context) { context.getSharedPreferences("studio_settings", Context.MODE_PRIVATE) }
+    var lastBrush by remember(studioSettings) {
+        val saved = studioSettings.getString(LAST_BRUSH_PREF, null)
+        mutableStateOf(BrushTool.entries.firstOrNull { it.name == saved && !it.isTemporaryTool } ?: BrushTool.Ballpoint)
+    }
+    var temporaryTool by rememberSaveable { mutableStateOf<BrushTool?>(null) }
+    val tool = temporaryTool ?: lastBrush
     var showPenHoverCursor by remember(studioSettings) {
         mutableStateOf(studioSettings.getBoolean(PEN_HOVER_CURSOR_PREF, true))
     }
@@ -161,6 +177,13 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var posts by remember { mutableStateOf<List<Post>>(emptyList()) }
 
     fun notify(message: String) { scope.launch { snack.showSnackbar(message) } }
+    fun selectTool(next: BrushTool) {
+        temporaryTool = next.takeIf { it.isTemporaryTool }
+        if (!next.isTemporaryTool && lastBrush != next) {
+            lastBrush = next
+            studioSettings.edit().putString(LAST_BRUSH_PREF, next.name).apply()
+        }
+    }
     fun chooseInk(ink: Int) {
         color = ink
         val updated = (listOf(ink) + recentColors.filterNot { it == ink }).take(RECENT_INK_LIMIT)
@@ -175,11 +198,13 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
         }
     }
-    fun save(next: Draft): Boolean {
+    suspend fun save(next: Draft): Boolean {
         return try {
-            store.save(next)
+            withContext(Dispatchers.IO + NonCancellable) { store.save(next) }
             draft = next
             true
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
             false
@@ -269,9 +294,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
 
-    fun beginGuide(item: Lesson, animate: Boolean) {
+    fun beginGuide(item: Lesson, animate: Boolean) = operation {
         if (save(draft.copy(guide = item.art, hasPhoto = false, sketch = false))) {
-            photos.delete()
+            withContext(Dispatchers.IO) { photos.delete() }
             photo = null
             sketch = null
             lesson = animate
@@ -323,40 +348,47 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     val canEditHistory = !busy && !recording && !selectedLayer.locked
     val canUndo = canEditHistory && selectedInkIndex >= 0
     val canRedo = canEditHistory && selectedRedo != null
-    val hasVisibleInk = remember(draft.layers, draft.strokes) {
-        val visibleLayers = draft.layers.filter { it.visible }.map { it.id }.toSet()
-        draft.strokes.any { it.layerId in visibleLayers }
+    val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
+    val hasVisibleInk = remember(draft.layers, inkByLayer) {
+        draft.layers.any { it.visible && it.id in inkByLayer }
     }
 
     fun undoStroke() {
-        if (!canUndo) return
+        if (busy || !canUndo) return
         val strokes = draft.strokes.toMutableList()
         val removed = strokes.removeAt(selectedInkIndex)
-        if (save(draft.copy(strokes = strokes))) redo = redo + IndexedValue(selectedInkIndex, removed)
+        autosave(draft.copy(strokes = strokes))
+        redo = redo + IndexedValue(selectedInkIndex, removed)
     }
 
     fun redoStroke() {
         val entry = selectedRedo ?: return
-        if (!canRedo) return
+        if (busy || !canRedo) return
         val strokes = draft.strokes.toMutableList().apply { add(entry.index.coerceAtMost(size), entry.value) }
-        if (save(draft.copy(strokes = strokes))) redo = redo - entry
+        autosave(draft.copy(strokes = strokes))
+        redo = redo - entry
     }
 
     fun addLayer() {
+        if (busy) return
         val suffix = generateSequence(1) { it + 1 }.first { n -> draft.layers.none { it.name == "Layer $n" } }
         val layer = InkLayer(java.util.UUID.randomUUID().toString(), "Layer $suffix")
-        if (save(draft.copy(layers = draft.layers + layer))) selectedLayerId = layer.id
+        autosave(draft.copy(layers = draft.layers + layer))
+        selectedLayerId = layer.id
     }
 
-    fun updateLayer(id: String, change: (InkLayer) -> InkLayer): Boolean =
-        save(draft.copy(layers = draft.layers.map { if (it.id == id) change(it) else it }))
+    fun updateLayer(id: String, change: (InkLayer) -> InkLayer) {
+        if (busy) return
+        autosave(draft.copy(layers = draft.layers.map { if (it.id == id) change(it) else it }))
+    }
 
     fun moveLayer(layer: InkLayer, change: Int) {
+        if (busy) return
         val index = draft.layers.indexOfFirst { it.id == layer.id }
         val destination = index + change
         if (index < 0 || destination !in draft.layers.indices) return
         val next = draft.layers.toMutableList().apply { add(destination, removeAt(index)) }
-        save(draft.copy(layers = next))
+        autosave(draft.copy(layers = next))
     }
 
     BackHandler(enabled = tab != 0 || focusCanvas || showLayers) {
@@ -443,7 +475,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     val railHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
                     DrawingPad(
                         modifier = Modifier.fillMaxSize(),
-                        draft = draft, step = if (lesson) step else 3,
+                        draft = draft, inkByLayer = inkByLayer, step = if (lesson) step else 3,
                         photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
@@ -473,7 +505,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         }
                         if (showLayers) {
                             LayerPanel(
-                                draft = draft, selectedId = selectedLayer.id, busy = busy, recording = recording,
+                                layers = draft.layers, inkByLayer = inkByLayer, selectedId = selectedLayer.id,
+                                busy = busy, recording = recording,
                                 close = { showLayers = false }, select = { selectedLayerId = it }, add = ::addLayer,
                                 toggleVisibility = { layer -> updateLayer(layer.id) { it.copy(visible = !it.visible) } },
                                 toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
@@ -500,12 +533,12 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                 }
 
                 StudioCommandStrip(buttonCount = 7) {
-                    val painting = tool != BrushTool.Eraser && tool != BrushTool.Smudge
-                    StudioIconButton(if (painting) tool.icon else StudioGlyph.Brush, "Brushes",
-                        { showBrushPicker = true }, active = painting)
-                    StudioIconButton(StudioGlyph.Eraser, "Eraser", { tool = BrushTool.Eraser },
+                    val painting = temporaryTool == null
+                    StudioIconButton(lastBrush.icon, if (painting) "Brushes" else "Return to ${lastBrush.label}",
+                        { if (painting) showBrushPicker = true else temporaryTool = null }, active = painting)
+                    StudioIconButton(StudioGlyph.Eraser, "Eraser", { selectTool(BrushTool.Eraser) },
                         active = tool == BrushTool.Eraser)
-                    StudioIconButton(StudioGlyph.Smudge, "Smudge", { tool = BrushTool.Smudge },
+                    StudioIconButton(StudioGlyph.Smudge, "Smudge", { selectTool(BrushTool.Smudge) },
                         active = tool == BrushTool.Smudge)
                     StudioIconButton(StudioGlyph.Pen, if (penOnly) "Turn off Pen only" else "Turn on Pen only",
                         togglePenOnly, active = penOnly)
@@ -513,7 +546,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (photo != null) {
                             StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
-                                if (draft.sketch) save(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
+                                if (draft.sketch) autosave(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
                             }
                             if (draft.sketch) {
                                 StudioMenuItem("Sketch line thickness", close, !busy && sketch != null) {
@@ -523,12 +556,14 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
                             StudioMenuItem("Remove guide", close, !busy) {
-                                if (save(draft.copy(hasPhoto = false, sketch = false, guide = ""))) {
-                                    photos.delete()
-                                    photo = null
-                                    sketch = null
-                                    lesson = false
-                                    playing = false
+                                operation {
+                                    if (save(draft.copy(hasPhoto = false, sketch = false, guide = ""))) {
+                                        withContext(Dispatchers.IO) { photos.delete() }
+                                        photo = null
+                                        sketch = null
+                                        lesson = false
+                                        playing = false
+                                    }
                                 }
                             }
                         }
@@ -578,7 +613,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
     if (showBrushPicker) {
-        BrushPicker(tool, select = { tool = it; showBrushPicker = false }, dismiss = { showBrushPicker = false })
+        BrushPicker(tool, select = { selectTool(it); showBrushPicker = false }, dismiss = { showBrushPicker = false })
     }
     if (showRgbPicker) {
         RgbColorPicker(
@@ -641,9 +676,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     }
     renamingLayer?.let { layer ->
         TextDialog("Rename layer", "Name", "Rename", initial = layer.name, dismiss = { renamingLayer = null }) { name ->
-            if (updateLayer(layer.id) { it.copy(name = name) }) {
-                renamingLayer = null
-            }
+            updateLayer(layer.id) { it.copy(name = name) }
+            renamingLayer = null
         }
     }
     deletingLayer?.let { layer ->
@@ -652,11 +686,10 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             dismissButton = { TextButton(onClick = { deletingLayer = null }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = {
                 val next = draft.layers.filterNot { it.id == layer.id }
-                if (save(draft.copy(layers = next, strokes = draft.strokes.filterNot { it.layerId == layer.id }))) {
-                    if (selectedLayerId == layer.id) selectedLayerId = next.last().id
-                    redo = emptyList()
-                    deletingLayer = null
-                }
+                autosave(draft.copy(layers = next, strokes = draft.strokes.filterNot { it.layerId == layer.id }))
+                if (selectedLayerId == layer.id) selectedLayerId = next.last().id
+                redo = emptyList()
+                deletingLayer = null
             }) { Text("Delete layer") } })
     }
     if (showingDrafts) {
@@ -709,7 +742,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             text = { Text("All strokes on this layer will be removed.") },
             dismissButton = { TextButton(onClick = { clearDialog = false }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = {
-                if (save(draft.copy(strokes = draft.strokes.filterNot { it.layerId == selectedLayer.id }))) redo = emptyList()
+                autosave(draft.copy(strokes = draft.strokes.filterNot { it.layerId == selectedLayer.id }))
+                redo = emptyList()
                 clearDialog = false
             }) { Text("Clear layer") } })
     }

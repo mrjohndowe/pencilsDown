@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.16
+
+- Cached finished ink for smoother drawing and zooming on complex canvases.
+- Limited Smudge and Smear updates to the affected part of each layer.
+- Opened drafts and saved layer edits in the background, with rapid edits grouped into fewer writes.
+- Made the bottom brush button return to the last brush after using Eraser or Smudge, and remembered that brush across sessions.
+
 ## 0.1.15
 
 - Added a saved option to show or hide the Pen only hover cursor from the drawing menu.

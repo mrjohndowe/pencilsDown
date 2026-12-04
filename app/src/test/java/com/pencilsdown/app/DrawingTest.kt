@@ -172,4 +172,42 @@ class DrawingTest {
             assertArrayEquals(full, preview)
         }
     }
+
+    @Test fun croppedInkDragMatchesFullLayerAtTheCanvasEdge() {
+        val edge = 48
+        val seed = IntArray(edge * edge) { index -> if (index % 5 == 0) 0 else 0xff345600.toInt() or (index % 256) }
+        val points = listOf(Dot(0.9f, 0.9f), Dot(0f, 0.10f), Dot(0.06f, 0.16f), Dot(0.04f, 0.22f))
+        val bounds = inkDragBounds(points, edge, reach = 4, firstSegment = 2)
+        assertEquals(0, bounds.left)
+        assertTrue(bounds.width < edge)
+        assertTrue(bounds.height < edge)
+
+        for (tool in listOf(BrushTool.Smudge, BrushTool.Smear)) {
+            val full = seed.copyOf()
+            dragInkPixels(full, edge, points, radius = 4f, strength = 0.9f, tool = tool, firstSegment = 2)
+
+            val crop = IntArray(bounds.width * bounds.height)
+            for (row in 0 until bounds.height) {
+                val offset = (bounds.top + row) * edge + bounds.left
+                seed.copyInto(crop, row * bounds.width, offset, offset + bounds.width)
+            }
+            dragInkPixels(crop, edge, points, radius = 4f, strength = 0.9f, tool = tool, firstSegment = 2, bounds = bounds)
+
+            val recombined = seed.copyOf()
+            for (row in 0 until bounds.height) {
+                val offset = row * bounds.width
+                crop.copyInto(recombined, (bounds.top + row) * edge + bounds.left, offset, offset + bounds.width)
+            }
+            assertArrayEquals(full, recombined)
+        }
+    }
+
+    @Test fun smallLiveInkDragTouchesOnlyTheLatestPartOfALargeLayer() {
+        val edge = 1024
+        val points = listOf(Dot(0f, 0f), Dot(500f / edge, 500f / edge), Dot(511f / edge, 505f / edge))
+
+        val bounds = inkDragBounds(points, edge, reach = 15, firstSegment = 2)
+
+        assertEquals(44 * 38, bounds.width * bounds.height)
+    }
 }
