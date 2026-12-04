@@ -106,6 +106,15 @@ class DrawingTest {
         assertEquals(listOf(stroke.copy(points = stroke.points.take(1))), inkFrame(listOf(stroke), 1))
     }
 
+    @Test fun appendingLivePointsKeepsEarlierPreviewsAtTheirOriginalLength() {
+        val points = first.points.take(1).toMutableList()
+        val preview = StrokePointPrefix(points)
+        points.add(first.points.last())
+
+        assertEquals(first.points.take(1), preview)
+        assertEquals(first.points, StrokePointPrefix(points))
+    }
+
     @Test fun smudgeMovesExistingPigmentAcrossTransparentPixels() {
         val edge = 12
         val pixels = IntArray(edge * edge)
@@ -114,29 +123,53 @@ class DrawingTest {
         pixels[0] = 0xffe03445.toInt()
         val path = listOf(Dot(3f / edge, 5f / edge), Dot(7f / edge, 5f / edge))
 
-        smudgePixels(pixels, edge, path, radius = 2.5f, strength = 1f)
+        dragInkPixels(pixels, edge, path, radius = 2.5f, strength = 1f, tool = BrushTool.Smudge)
 
         val draggedInk = pixels[5 * edge + 6]
         assertTrue(draggedInk ushr 24 > 0)
         assertEquals(blue and 0x00ffffff, draggedInk and 0x00ffffff)
         assertEquals(0xffe03445.toInt(), pixels[0])
         val blank = IntArray(pixels.size)
-        smudgePixels(blank, edge, path, radius = 2.5f, strength = 1f)
+        dragInkPixels(blank, edge, path, radius = 2.5f, strength = 1f, tool = BrushTool.Smudge)
         assertArrayEquals(IntArray(blank.size), blank)
     }
 
-    @Test fun extendingASmudgeMatchesReplayingItInOnePass() {
+    @Test fun smearCarriesInkFurtherAlongTheDragWithLessSideSpread() {
+        val edge = 28
+        val seed = IntArray(edge * edge)
+        val blue = 0xff1265ee.toInt()
+        for (row in 10..16) for (column in 4..7) seed[row * edge + column] = blue
+        val path = listOf(Dot(5f / edge, 13f / edge), Dot(19f / edge, 13f / edge))
+        val smudged = seed.copyOf()
+        val smeared = seed.copyOf()
+        val blank = IntArray(seed.size)
+
+        dragInkPixels(smudged, edge, path, radius = 4f, strength = 1f, tool = BrushTool.Smudge)
+        dragInkPixels(smeared, edge, path, radius = 4f, strength = 1f, tool = BrushTool.Smear)
+        dragInkPixels(blank, edge, path, radius = 4f, strength = 1f, tool = BrushTool.Smear)
+
+        val center = 13 * edge + 18
+        val outsideStreak = 16 * edge + 9
+        assertTrue(smeared[center] ushr 24 > smudged[center] ushr 24)
+        assertTrue(smudged[outsideStreak] ushr 24 > 0)
+        assertEquals(0, smeared[outsideStreak])
+        assertArrayEquals(IntArray(seed.size), blank)
+    }
+
+    @Test fun extendingAnInkDragMatchesReplayingItInOnePass() {
         val edge = 12
         val seed = IntArray(edge * edge)
         seed[6 * edge + 2] = 0xff34a197.toInt()
         val points = listOf(Dot(2f / edge, 0.5f), Dot(5f / edge, 0.5f), Dot(8f / edge, 0.5f))
 
-        val full = seed.copyOf()
-        smudgePixels(full, edge, points, radius = 2.5f, strength = 0.9f)
-        val preview = seed.copyOf()
-        smudgePixels(preview, edge, points.take(2), radius = 2.5f, strength = 0.9f)
-        smudgePixels(preview, edge, points, radius = 2.5f, strength = 0.9f, firstSegment = 2)
+        for (tool in listOf(BrushTool.Smudge, BrushTool.Smear)) {
+            val full = seed.copyOf()
+            dragInkPixels(full, edge, points, radius = 2.5f, strength = 0.9f, tool = tool)
+            val preview = seed.copyOf()
+            dragInkPixels(preview, edge, points.take(2), radius = 2.5f, strength = 0.9f, tool = tool)
+            dragInkPixels(preview, edge, points, radius = 2.5f, strength = 0.9f, tool = tool, firstSegment = 2)
 
-        assertArrayEquals(full, preview)
+            assertArrayEquals(full, preview)
+        }
     }
 }

@@ -12,6 +12,17 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
+
+/** Fixed-length view of the points collected so far in an append-only live stroke. */
+internal class StrokePointPrefix(private val points: List<Dot>) : AbstractList<Dot>(), RandomAccess {
+    override val size = points.size
+
+    override fun get(index: Int): Dot {
+        if (index < 0 || index >= size) throw IndexOutOfBoundsException("Point index $index, size $size")
+        return points[index]
+    }
+}
+
 const val BASE_LAYER_ID = "ink"
 const val MAX_SKETCH_WEIGHT = 4f
 const val SKETCH_WEIGHT_STEP = 0.25f
@@ -31,8 +42,12 @@ enum class BrushTool(
     Highlighter("Highlighter", "Translucent bands", 4.1f, 72, true),
     FineAirbrush("Fine airbrush", "Concentrated mist", 2.8f, 140, true, 0.66f),
     SoftAirbrush("Soft airbrush", "Wide, soft mist", 5.5f, 98, true, 0.34f),
+    Shadow("Shadow", "Soft-edged shading", 5.4f, 150, true),
     Eraser("Eraser", "Removes ink", 2.8f, 255, false),
-    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false)
+    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false),
+    Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false);
+
+    val dragsInk: Boolean get() = this == Smudge || this == Smear
 }
 
 data class Stroke(
@@ -94,7 +109,7 @@ internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, er
         val width = stroke.width * size * tool.scale
         paint.color = stroke.color
         val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
-        if (tool == BrushTool.Smudge || (tool != BrushTool.Eraser && coverage == 0)) continue
+        if (tool.dragsInk || (tool != BrushTool.Eraser && coverage == 0)) continue
         if (stroke.renderVersion >= CURRENT_BRUSH_RENDERING && paintSpecialBrush(canvas, stroke, size, width)) continue
         if (tool.sprayFalloff != null) {
             val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null
@@ -105,30 +120,8 @@ internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, er
         paint.alpha = if (tool == BrushTool.Eraser) 255 else (tool.opacity * stroke.opacity.coerceIn(0f, 1f)).roundToInt()
         paint.xfermode = if (tool == BrushTool.Eraser) erase else null
         if (tool.pressureSensitive && stroke.points.any { it.pressure < 1f }) {
-            val path = Path()
-            for ((index, point) in stroke.points.withIndex()) {
-                val half = width * (0.3f + 0.7f * point.pressure.coerceIn(0f, 1f)) / 2f
-                val x = point.x * size
-                val y = point.y * size
-                path.addCircle(x, y, half, Path.Direction.CW)
-                if (index > 0) {
-                    val previous = stroke.points[index - 1]
-                    val px = previous.x * size
-                    val py = previous.y * size
-                    val length = kotlin.math.sqrt((x - px) * (x - px) + (y - py) * (y - py))
-                    if (length == 0f) continue
-                    val previousHalf = width * (0.3f + 0.7f * previous.pressure.coerceIn(0f, 1f)) / 2f
-                    val nx = -(y - py) / length
-                    val ny = (x - px) / length
-                    path.moveTo(px + nx * previousHalf, py + ny * previousHalf)
-                    path.lineTo(px - nx * previousHalf, py - ny * previousHalf)
-                    path.lineTo(x - nx * half, y - ny * half)
-                    path.lineTo(x + nx * half, y + ny * half)
-                    path.close()
-                }
-            }
             paint.style = Paint.Style.FILL
-            canvas.drawPath(path, paint)
+            canvas.drawPath(pressureStrokePath(stroke.points, size, width), paint)
         } else if (stroke.points.size == 1) {
             paint.style = Paint.Style.FILL
             canvas.drawCircle(first.x * size, first.y * size, width / 2, paint)
@@ -142,6 +135,34 @@ internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, er
             canvas.drawPath(path, paint)
         }
     }
+}
+
+internal fun pressureStrokePath(points: List<Dot>, size: Float, width: Float): Path {
+    val path = Path()
+    for ((index, point) in points.withIndex()) {
+        val half = width * (0.3f + 0.7f * point.pressure.coerceIn(0f, 1f)) / 2f
+        val x = point.x * size
+        val y = point.y * size
+        path.addCircle(x, y, half, Path.Direction.CW)
+        if (index == 0) continue
+
+        val previous = points[index - 1]
+        val px = previous.x * size
+        val py = previous.y * size
+        val dx = x - px
+        val dy = y - py
+        val length = kotlin.math.sqrt(dx * dx + dy * dy)
+        if (length == 0f) continue
+        val previousHalf = width * (0.3f + 0.7f * previous.pressure.coerceIn(0f, 1f)) / 2f
+        val nx = -dy / length
+        val ny = dx / length
+        path.moveTo(px + nx * previousHalf, py + ny * previousHalf)
+        path.lineTo(px - nx * previousHalf, py - ny * previousHalf)
+        path.lineTo(x - nx * half, y - ny * half)
+        path.lineTo(x + nx * half, y + ny * half)
+        path.close()
+    }
+    return path
 }
 
 private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float, falloff: Float) {
