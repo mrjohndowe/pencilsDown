@@ -11,8 +11,13 @@ import android.util.JsonWriter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-private val draftWrites = DraftSaveQueue(drawingExecutor("pencilsDown-draft-save"))
+private val draftSaveExecutor = drawingExecutor("pencilsDown-draft-save")
+private val draftWrites = DraftSaveQueue { work ->
+    // Briefly group rapid edits before serializing the whole draft.
+    draftSaveExecutor.schedule(work, 250, TimeUnit.MILLISECONDS)
+}
 
 class DraftStore(directory: File) {
     private val file = File(directory, "draft.json").absoluteFile

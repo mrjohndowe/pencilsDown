@@ -3,10 +3,10 @@ package com.pencilsdown.app
 import android.os.Process
 import java.io.File
 import java.util.concurrent.Executor
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 
-internal fun drawingExecutor(name: String): ExecutorService = Executors.newSingleThreadExecutor { work ->
+internal fun drawingExecutor(name: String): ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { work ->
     Thread({
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
         work.run()

@@ -58,9 +58,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal val StudioMat = Color(0xff32343e)
 private val StudioChrome = Color(0xff1f2028)
+private const val EDITOR_INK_CACHE_PIXELS = 12 * 1024 * 1024
 
 private fun PointerInputChange.isPen(): Boolean = type == PointerType.Stylus || type == PointerType.Eraser
 
@@ -308,14 +310,13 @@ internal fun BrushControls(
 
 @Composable
 internal fun LayerPanel(
-    draft: Draft, selectedId: String, busy: Boolean, recording: Boolean,
+    layers: List<InkLayer>, inkByLayer: Map<String, List<Stroke>>, selectedId: String, busy: Boolean, recording: Boolean,
     close: () -> Unit, select: (String) -> Unit, add: () -> Unit,
     toggleVisibility: (InkLayer) -> Unit, toggleLock: (InkLayer) -> Unit,
     move: (InkLayer, Int) -> Unit, rename: (InkLayer) -> Unit, delete: (InkLayer) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy { it.layerId } }
-    val order = remember(draft.layers) { draft.layers.asReversed() }
+    val order = remember(layers) { layers.asReversed() }
     val editable = !busy && !recording
     Surface(
         modifier = modifier.width(100.dp),
@@ -362,7 +363,7 @@ private fun LayerTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val paper = if (layer.visible) Color(0xffeeeae0) else Color(0xffa9a7b2)
-    val inkRenderer = remember { InkRenderer(cacheCommittedLayers = true) }
+    val inkRenderer = remember { InkRenderer() }
     StudioPopup(anchor = { open ->
         Surface(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
@@ -372,7 +373,7 @@ private fun LayerTile(
         ) {
             Box {
                 Canvas(Modifier.matchParentSize().padding(3.dp)) {
-                    inkRenderer.draw(drawContext.canvas.nativeCanvas, ink, size.width)
+                    inkRenderer.drawCachedLayer(drawContext.canvas.nativeCanvas, layer.id, ink, size.width)
                 }
                 Box(Modifier.matchParentSize()
                     .combinedClickable(
@@ -411,18 +412,22 @@ private fun LayerTile(
 @Composable
 internal fun DrawingPad(
     modifier: Modifier,
-    draft: Draft, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
+    draft: Draft, inkByLayer: Map<String, List<Stroke>>, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, focused: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val gesture by rememberUpdatedState(onGestureActive)
     val complete by rememberUpdatedState(onStroke)
-    val inkRenderer = remember { InkRenderer() }
     val liveStroke = remember { mutableStateOf<Stroke?>(null, referentialEqualityPolicy()) }
     val hoverEnabled = penOnly && enabled && showPenHoverCursor
     val penHover = remember(hoverEnabled) { mutableStateOf(Offset.Unspecified) }
-    val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
+    val visibleLayers = remember(draft.layers) { draft.layers.filter { it.visible } }
+    val rasterEdgeLimit = remember(visibleLayers, inkByLayer) {
+        val inkLayers = visibleLayers.count { it.id in inkByLayer }.coerceAtLeast(1)
+        // Each layer can hold its saved raster, a drag preview, and scratch pixels.
+        sqrt(EDITOR_INK_CACHE_PIXELS.toFloat() / (inkLayers * 3)).toInt().coerceAtLeast(1)
+    }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
@@ -543,18 +548,19 @@ internal fun DrawingPad(
                                 photoAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255)
                         }
                     }
-                    for (visibleLayer in draft.layers) {
-                        if (!visibleLayer.visible) continue
+                    for (visibleLayer in visibleLayers) {
                         key(visibleLayer.id) {
+                            val inkRenderer = remember { InkRenderer() }
                             val strokes = inkByLayer[visibleLayer.id].orEmpty()
                             val editing = visibleLayer.id == layer.id
-                            val hasInkDrag = remember(strokes) { strokes.any { it.tool.dragsInk } }
-                            if (editing && (hasInkDrag || tool.dragsInk)) {
+                            if (editing && tool.dragsInk) {
                                 // Ink-drag tools sample existing ink on this layer.
                                 Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                                    val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id }
-                                    val ink = if (pending == null) strokes else strokes + pending
-                                    inkRenderer.draw(drawContext.canvas.nativeCanvas, ink, size.width, pending)
+                                    val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id && it.points.size > 1 }
+                                    if (strokes.isNotEmpty()) {
+                                        inkRenderer.drawCachedLayer(drawContext.canvas.nativeCanvas, visibleLayer.id,
+                                            strokes, size.width, pending, rasterEdgeLimit)
+                                    }
                                 }
                             } else {
                                 val layerModifier = Modifier.matchParentSize()
@@ -564,7 +570,8 @@ internal fun DrawingPad(
                                 Box(composite) {
                                     if (strokes.isNotEmpty()) {
                                         Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                                            inkRenderer.draw(drawContext.canvas.nativeCanvas, strokes, size.width)
+                                            inkRenderer.drawCachedLayer(drawContext.canvas.nativeCanvas, visibleLayer.id,
+                                                strokes, size.width, edgeLimit = rasterEdgeLimit)
                                         }
                                     }
                                     if (editing) {

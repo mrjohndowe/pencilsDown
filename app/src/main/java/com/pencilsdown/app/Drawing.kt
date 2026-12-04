@@ -48,6 +48,7 @@ enum class BrushTool(
     Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false);
 
     val dragsInk: Boolean get() = this == Smudge || this == Smear
+    val isTemporaryTool: Boolean get() = this == Eraser || this == Smudge
 }
 
 data class Stroke(
@@ -130,7 +131,10 @@ internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, er
             paint.style = Paint.Style.STROKE
             val path = Path().apply {
                 moveTo(first.x * size, first.y * size)
-                for (p in stroke.points.drop(1)) lineTo(p.x * size, p.y * size)
+                for (index in 1 until stroke.points.size) {
+                    val point = stroke.points[index]
+                    lineTo(point.x * size, point.y * size)
+                }
             }
             canvas.drawPath(path, paint)
         }
@@ -185,7 +189,8 @@ private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float
     stamp(previous.x, previous.y, previous.pressure)
     val spacing = maxOf(1f, width / 6)
     var nextStamp = spacing
-    for (point in stroke.points.drop(1)) {
+    for (index in 1 until stroke.points.size) {
+        val point = stroke.points[index]
         val distance = hypot(point.x - previous.x, point.y - previous.y) * size
         while (nextStamp <= distance) {
             val fraction = nextStamp / distance

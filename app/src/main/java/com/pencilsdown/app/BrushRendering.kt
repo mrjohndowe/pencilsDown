@@ -26,11 +26,13 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
     private val layers = LinkedHashMap<String, RasterLayer>(MAX_CACHED_LAYERS, 0.75f, true)
     private val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val bitmapDestination = RectF()
     private var preview: RasterLayer? = null
     private var previewBase: RasterLayer? = null
     private var previewRevision = -1
     private var previewStroke: Stroke? = null
     private var pixels = IntArray(0)
+    private var dragPatch = IntArray(0)
 
     fun drawStroke(canvas: Canvas, stroke: Stroke, size: Float) {
         paintStrokes(canvas, listOf(stroke), size, erase)
@@ -47,13 +49,9 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
             val layer = strokes.subList(start, end)
             when {
                 cacheCommittedLayers || layer.any { it.tool.dragsInk } -> {
-                    val edge = size.roundToInt().coerceIn(1, MAX_LAYER_EDGE)
-                    val raster = layerRaster(id, edge)
                     val pending = active.takeIf { layer.last() === it }
                     val committed = if (pending == null) layer else layer.subList(0, layer.lastIndex)
-                    redraw(raster, committed)
-                    val drawable = if (pending == null) raster else drawPreview(raster, pending)
-                    canvas.drawBitmap(drawable.bitmap, null, RectF(0f, 0f, size, size), bitmapPaint)
+                    drawCachedLayer(canvas, id, committed, size, active = pending)
                 }
                 layer.any { it.tool == BrushTool.Eraser } -> {
                     val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
@@ -66,6 +64,22 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
         }
     }
 
+    fun drawCachedLayer(
+        canvas: Canvas, layerId: String, strokes: List<Stroke>, size: Float,
+        active: Stroke? = null, edgeLimit: Int = MAX_LAYER_EDGE
+    ) {
+        if (size <= 0f || (strokes.isEmpty() && active == null)) return
+        val edge = size.roundToInt().coerceIn(1, minOf(edgeLimit, MAX_LAYER_EDGE))
+        val raster = layerRaster(layerId, edge)
+        redraw(raster, strokes)
+        val drawable = if (active == null) {
+            if (previewBase === raster) previewStroke = null
+            raster
+        } else drawPreview(raster, active)
+        bitmapDestination.set(0f, 0f, size, size)
+        canvas.drawBitmap(drawable.bitmap, null, bitmapDestination, bitmapPaint)
+    }
+
     private fun layerRaster(id: String, edge: Int): RasterLayer {
         layers[id]?.takeIf { it.edge == edge }?.let { return it }
         if (id !in layers && layers.size == MAX_CACHED_LAYERS) layers.remove(layers.keys.first())
@@ -74,12 +88,16 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
 
     private fun redraw(raster: RasterLayer, strokes: List<Stroke>) {
         val previous = raster.strokes
-        if (previous == strokes) return
+        if (previous == strokes) {
+            raster.strokes = strokes
+            return
+        }
         val append = previous.size <= strokes.size && previous.indices.all { previous[it] == strokes[it] }
         val start = if (append) previous.size else 0
         if (!append) raster.bitmap.eraseColor(android.graphics.Color.TRANSPARENT)
         for (index in start until strokes.size) apply(raster, strokes[index])
-        raster.strokes = strokes.toList()
+        // Callers provide a committed stroke snapshot for each layer.
+        raster.strokes = strokes
         raster.revision++
     }
 
@@ -110,11 +128,16 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
         }
         if (stroke.opacity <= 0f || firstSegment >= stroke.points.size) return
         val edge = raster.edge
-        if (pixels.size < edge * edge) pixels = IntArray(edge * edge)
-        raster.bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
         val radius = (stroke.width * stroke.tool.scale * edge / 2f).coerceIn(1f, edge.toFloat())
-        dragInkPixels(pixels, edge, stroke.points, radius, stroke.opacity, stroke.tool, firstSegment)
-        raster.bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
+        val reach = ceil(radius).toInt()
+        val bounds = inkDragBounds(stroke.points, edge, reach, firstSegment)
+        val pixelCount = bounds.width * bounds.height
+        if (pixels.size < pixelCount) pixels = IntArray(maxOf(pixelCount, pixels.size * 2).coerceAtMost(edge * edge))
+        val patchSize = minOf(bounds.width, reach * 2 + 1) * minOf(bounds.height, reach * 2 + 1)
+        if (dragPatch.size < patchSize) dragPatch = IntArray(patchSize)
+        raster.bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
+        dragInkPixels(pixels, edge, stroke.points, radius, stroke.opacity, stroke.tool, firstSegment, bounds, dragPatch)
+        raster.bitmap.setPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
     }
 
     private class RasterLayer(val edge: Int) {
@@ -125,14 +148,44 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
     }
 }
 
+internal data class InkDragBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = right - left + 1
+    val height: Int get() = bottom - top + 1
+}
+
+internal fun inkDragBounds(points: List<Dot>, edge: Int, reach: Int, firstSegment: Int): InkDragBounds {
+    var left = edge - 1
+    var right = 0
+    var top = edge - 1
+    var bottom = 0
+    for (index in firstSegment.coerceAtLeast(1) - 1 until points.size) {
+        val point = points[index]
+        val x = (point.x * edge).roundToInt().coerceIn(0, edge - 1)
+        val y = (point.y * edge).roundToInt().coerceIn(0, edge - 1)
+        left = minOf(left, x)
+        top = minOf(top, y)
+        right = maxOf(right, x)
+        bottom = maxOf(bottom, y)
+    }
+    // Sampling reads from the previous center as well as writing around the new one.
+    val padding = reach + 1
+    return InkDragBounds(
+        maxOf(0, left - padding), maxOf(0, top - padding),
+        minOf(edge - 1, right + padding), minOf(edge - 1, bottom + padding)
+    )
+}
+
 internal fun dragInkPixels(
     pixels: IntArray, edge: Int, points: List<Dot>, radius: Float, strength: Float,
-    tool: BrushTool, firstSegment: Int = 1
+    tool: BrushTool, firstSegment: Int = 1,
+    bounds: InkDragBounds = InkDragBounds(0, 0, edge - 1, edge - 1), scratch: IntArray? = null
 ) {
     if (points.size < 2 || radius <= 0f || strength <= 0f) return
     val smear = tool == BrushTool.Smear
     val reach = ceil(radius).toInt()
-    val patch = IntArray((reach * 2 + 1) * (reach * 2 + 1))
+    val stride = bounds.width
+    val diameter = reach * 2 + 1
+    val patch = scratch ?: IntArray(minOf(stride, diameter) * minOf(bounds.height, diameter))
     val radiusSquared = radius * radius
     val amount = strength.coerceIn(0f, 1f) * if (smear) 0.98f else 0.90f
 
@@ -155,10 +208,10 @@ internal fun dragInkPixels(
             val shiftY = y - oldY
             if (shiftX == 0 && shiftY == 0) continue
 
-            val left = maxOf(0, x - reach)
-            val right = minOf(edge - 1, x + reach)
-            val top = maxOf(0, y - reach)
-            val bottom = minOf(edge - 1, y + reach)
+            val left = maxOf(bounds.left, x - reach)
+            val right = minOf(bounds.right, x + reach)
+            val top = maxOf(bounds.top, y - reach)
+            val bottom = minOf(bounds.bottom, y + reach)
             val rowWidth = right - left + 1
             for (row in top..bottom) for (column in left..right) {
                 val localX = column - x
@@ -169,11 +222,11 @@ internal fun dragInkPixels(
                     val across = localX * directionY - localY * directionX
                     1f - (radialDistance + 1.8f * across * across) / radiusSquared
                 } else 1f - radialDistance / radiusSquared
-                val destination = pixels[row * edge + column]
+                val destination = pixels[(row - bounds.top) * stride + column - bounds.left]
                 val sampleX = column - shiftX
                 val sampleY = row - shiftY
-                val mixed = if (falloff > 0f && sampleX in 0 until edge && sampleY in 0 until edge) {
-                    val source = pixels[sampleY * edge + sampleX]
+                val mixed = if (falloff > 0f && sampleX in bounds.left..bounds.right && sampleY in bounds.top..bounds.bottom) {
+                    val source = pixels[(sampleY - bounds.top) * stride + sampleX - bounds.left]
                     val transfer = if (smear) amount * minOf(1f, falloff * 2f) else amount * falloff * falloff
                     mixInk(destination, source, transfer)
                 } else destination
@@ -181,7 +234,7 @@ internal fun dragInkPixels(
             }
             for (row in top..bottom) {
                 val offset = (row - top) * rowWidth
-                patch.copyInto(pixels, row * edge + left, offset, offset + rowWidth)
+                patch.copyInto(pixels, (row - bounds.top) * stride + left - bounds.left, offset, offset + rowWidth)
             }
             oldX = x
             oldY = y
