@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.9. Open the drawing options menu to see the installed version.
+pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.10. Open the drawing options menu to see the installed version.
 
 ## Build and install
 
@@ -31,7 +31,7 @@ On Windows, if Java reports a certificate error and your network certificate is 
 - Use the left rail to control size, opacity, and color. Tap the color swatch and choose RGB color to enter or slide the red, green, and blue channels from 0 to 255. Smudge drags existing ink within the selected layer. Its strength follows the opacity slider, and Undo removes the last smudge on that layer.
 - Explore includes two coloring pages, two composition templates, a flower video lesson with step-by-step tracing, and a drawing challenge prompt.
 - Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a grayscale sketch with fine details for tracing. Use Sketch line thickness to preview quarter-step adjustments from 1.00 to 5.00, then tap Apply to keep the setting. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
-- Record captures new ink on visible layers. Stop opens a playable preview. Choose Save video to keep the H.264 MP4 or Discard to return to your drawing. Saved recordings go to Movies/pencilsDown on Android 10 or later and to app storage on earlier devices. Share video and Save a copy are available from Drawing options after saving. Recordings use only new ink strokes. Save drawing exports a PNG of the current ink.
+- Save drawing exports a PNG of the current ink. Open Drawing options and choose Save time-lapse to preview an MP4 of the draft's visible strokes. Use Record and Stop to preview just the new ink from a recording session. Both time-lapse options skip pauses. Choose Save video to keep the H.264 MP4 or Discard to return to the drawing. Saved videos go to Movies/pencilsDown on Android 10 or later and to app storage on earlier devices. Drawing options can share a saved video or save a copy.
 - Post locally renders pen strokes as a PNG and adds them to Trending Works. The preview includes sample artists, likes, comments, and follows that persist on the device.
 - Photo import and export use Android's document picker and Android sharing. This build declares no broad storage permission.
 

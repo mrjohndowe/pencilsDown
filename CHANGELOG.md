@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- Added an optional time-lapse export from the drawing menu with a preview before saving.
+- Removed idle gaps and repeated stationary samples from time-lapse playback.
+
 ## 0.1.9
 
 - Added a live sketch preview to the line thickness dialog before applying changes.

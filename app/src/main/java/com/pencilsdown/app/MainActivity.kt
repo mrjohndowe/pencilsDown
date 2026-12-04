@@ -226,11 +226,12 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             tab = 0
         }
     }
-    fun stopRecording() {
-        val captured = draft.recordedInk(recordFrom.coerceAtLeast(0))
-        if (captured.isEmpty()) {
-            recordFrom = -1
-            notify("Draw a stroke while recording to make a video.")
+    fun previewTimeLapse(stopRecording: Boolean = false) {
+        val from = if (stopRecording) recordFrom.coerceAtLeast(0) else 0
+        val captured = draft.recordedInk(from)
+        if (captured.none { it.points.isNotEmpty() }) {
+            if (stopRecording) recordFrom = -1
+            notify("Draw on a visible layer to make a time-lapse.")
             return
         }
         val layerOrder = draft.layers.map { it.id }
@@ -244,7 +245,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                 withContext(Dispatchers.Default) { exportInkVideo(captured, output, layerOrder) }
                 previewSaveError = null
                 recordingPreview = output.name
-                recordFrom = -1
+                if (stopRecording) recordFrom = -1
                 kept = true
             } finally {
                 if (!kept) output.delete()
@@ -335,6 +336,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     HorizontalDivider()
                     StudioMenuItem("Save drawing", close, !busy && hasVisibleInk) {
                         saveDrawing.launch("pencilsDown-drawing.png")
+                    }
+                    StudioMenuItem("Save time-lapse", close, !busy && !recording && hasVisibleInk) {
+                        previewTimeLapse()
                     }
                     StudioMenuItem("Post locally", close, !busy && hasVisibleInk) { captionDialog = true }
                     if (draft.sketch && sketch != null) {
@@ -458,7 +462,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     StudioIconButton(
                         if (recording) StudioGlyph.Stop else StudioGlyph.Record,
                         if (recording) "Stop recording" else "Start recording",
-                        { if (recording) stopRecording() else recordFrom = draft.strokes.size },
+                        { if (recording) previewTimeLapse(stopRecording = true) else recordFrom = draft.strokes.size },
                         active = recording, enabled = !busy
                     )
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Browse, "Browse", open) }) { close ->
