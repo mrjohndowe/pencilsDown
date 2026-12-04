@@ -30,13 +30,16 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke as OutlineStroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -58,6 +61,8 @@ import kotlin.math.roundToInt
 
 internal val StudioMat = Color(0xff32343e)
 private val StudioChrome = Color(0xff1f2028)
+
+private fun PointerInputChange.isPen(): Boolean = type == PointerType.Stylus || type == PointerType.Eraser
 
 internal val studioPalette = listOf(
     "Ink" to 0xff23222c.toInt(), "Berry" to 0xffb9486d.toInt(),
@@ -404,16 +409,17 @@ private fun LayerTile(
 @Composable
 internal fun DrawingPad(
     modifier: Modifier,
-    draft: Draft, active: Stroke?, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
+    draft: Draft, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, focused: Boolean,
-    onActive: (Stroke?) -> Unit, onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
+    onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
-    val update by rememberUpdatedState(onActive)
     val gesture by rememberUpdatedState(onGestureActive)
     val complete by rememberUpdatedState(onStroke)
     val inkRenderer = remember { InkRenderer() }
-    val visibleInk = remember(draft, active) { draft.visibleInk(active) }
+    val liveStroke = remember { mutableStateOf<Stroke?>(null, referentialEqualityPolicy()) }
+    val penHover = remember(penOnly, enabled) { mutableStateOf(Offset.Unspecified) }
+    val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
     var panX by rememberSaveable { mutableFloatStateOf(0f) }
@@ -437,26 +443,39 @@ internal fun DrawingPad(
             Box(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
                 .onSizeChanged { edge = it.width }
+                .pointerInput(penOnly, enabled) {
+                    if (!penOnly || !enabled) return@pointerInput
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val hovering = if (event.type == PointerEventType.Exit || event.changes.any { it.pressed }) {
+                                null
+                            } else event.changes.firstOrNull { it.isPen() && !it.previousPressed }
+                            penHover.value = hovering?.position ?: Offset.Unspecified
+                        }
+                    }
+                }
                 .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
-                        fun isStylus(change: PointerInputChange) =
-                            change.type == PointerType.Stylus || change.type == PointerType.Eraser
                         fun dot(change: PointerInputChange): Dot {
                             val position = change.position
-                            val pressure = if (isStylus(change)) change.pressure.coerceIn(0f, 1f) else 1f
+                            val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else 1f
                             return Dot(
                                 ((position.x / size.width - panX) / zoom).coerceIn(0f, 1f),
                                 ((position.y / size.height - panY) / zoom).coerceIn(0f, 1f),
                                 pressure
                             )
                         }
-                        var driver = down.id.takeIf { enabled && (!penOnly || isStylus(down)) }
+                        var driver = down.id.takeIf { enabled && (!penOnly || down.isPen()) }
                         val points = mutableListOf<Dot>()
+                        fun showStroke() {
+                            liveStroke.value = Stroke(ink, brush, points.toList(), layer.id, tool, opacity)
+                        }
                         if (driver != null) {
                             points.add(dot(down))
-                            update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
+                            showStroke()
                         }
                         var pinch = false
                         try {
@@ -464,15 +483,16 @@ internal fun DrawingPad(
                             do {
                                 val event = awaitPointerEvent()
                                 if (penOnly && driver == null && enabled) {
-                                    val pen = event.changes.firstOrNull { it.pressed && isStylus(it) }
+                                    val pen = event.changes.firstOrNull { it.pressed && it.isPen() }
                                     if (pen != null) {
                                         driver = pen.id
                                         points.add(dot(pen))
+                                        showStroke()
                                     }
                                 }
                                 val transforming = event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)
                                 if (transforming) {
-                                    if (!pinch) update(null)
+                                    if (!pinch) liveStroke.value = null
                                     pinch = true
                                     driver = null
                                     points.clear()
@@ -484,13 +504,15 @@ internal fun DrawingPad(
                                     if (change.isConsumed) break
                                     if (change.pressed) {
                                         val next = dot(change)
-                                        if (next != points.last()) points.add(next)
-                                        update(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
+                                        if (next != points.last()) {
+                                            points.add(next)
+                                            showStroke()
+                                        }
                                     } else {
                                         val finalDot = dot(change).copy(pressure = points.last().pressure)
                                         if (finalDot != points.last()) points.add(finalDot)
                                         complete(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
-                                        update(null)
+                                        liveStroke.value = null
                                         points.clear()
                                         driver = null
                                     }
@@ -499,22 +521,73 @@ internal fun DrawingPad(
                                 event.changes.forEach { it.consume() }
                             } while (event.changes.any { it.pressed })
                         } finally {
-                            update(null)
+                            liveStroke.value = null
                             gesture(false)
                         }
                     }
                 }) {
                 // Keep touch coordinates on the fixed viewport and transform the drawing layer.
-                Canvas(Modifier.matchParentSize().graphicsLayer {
+                Box(Modifier.matchParentSize().graphicsLayer {
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = panX * size.width
                     translationY = panY * size.height
                     scaleX = zoom
                     scaleY = zoom
                 }) {
-                    val canvas = drawContext.canvas.nativeCanvas
-                    paintGuide(canvas, size.width, draft.guide, step, photo, photoAlpha = if (draft.sketch) 150 else 255)
-                    inkRenderer.draw(canvas, visibleInk, size.width, active)
+                    if (photo != null || draft.guide.isNotEmpty()) {
+                        Canvas(Modifier.matchParentSize().graphicsLayer()) {
+                            paintGuide(drawContext.canvas.nativeCanvas, size.width, draft.guide, step, photo,
+                                photoAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255)
+                        }
+                    }
+                    for (visibleLayer in draft.layers) {
+                        if (!visibleLayer.visible) continue
+                        key(visibleLayer.id) {
+                            val strokes = inkByLayer[visibleLayer.id].orEmpty()
+                            val editing = visibleLayer.id == layer.id
+                            val hasSmudge = remember(strokes) { strokes.any { it.tool == BrushTool.Smudge } }
+                            if (editing && (hasSmudge || tool == BrushTool.Smudge)) {
+                                // Smudge needs to sample the existing ink on this layer.
+                                Canvas(Modifier.matchParentSize().graphicsLayer()) {
+                                    val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id }
+                                    val ink = if (pending == null) strokes else strokes + pending
+                                    inkRenderer.draw(drawContext.canvas.nativeCanvas, ink, size.width, pending)
+                                }
+                            } else {
+                                val layerModifier = Modifier.matchParentSize()
+                                val composite = if (editing && tool == BrushTool.Eraser) {
+                                    layerModifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                } else layerModifier
+                                Box(composite) {
+                                    if (strokes.isNotEmpty()) {
+                                        Canvas(Modifier.matchParentSize().graphicsLayer()) {
+                                            inkRenderer.draw(drawContext.canvas.nativeCanvas, strokes, size.width)
+                                        }
+                                    }
+                                    if (editing) {
+                                        // Read the live stroke in the draw pass and keep the saved ink recorded.
+                                        Canvas(Modifier.matchParentSize()) {
+                                            liveStroke.value?.takeIf { it.layerId == visibleLayer.id }?.let { stroke ->
+                                                inkRenderer.drawStroke(drawContext.canvas.nativeCanvas, stroke, size.width)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (penOnly && enabled) {
+                    Canvas(Modifier.matchParentSize().graphicsLayer()) {
+                        val center = penHover.value
+                        if (center != Offset.Unspecified) {
+                            val radius = maxOf(5.dp.toPx(), brush * tool.scale * size.width * zoom / 2f)
+                            drawCircle(Color.Black, radius, center, style = OutlineStroke(3.dp.toPx()))
+                            drawCircle(Color.White, radius, center, style = OutlineStroke(1.dp.toPx()))
+                            drawCircle(Color.Black, 2.dp.toPx(), center)
+                            drawCircle(Color.White, 1.dp.toPx(), center)
+                        }
+                    }
                 }
             }
         }

@@ -6,6 +6,7 @@ import android.widget.VideoView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,7 +127,8 @@ internal fun SketchThicknessDialog(
                     modifier = Modifier.semantics { contentDescription = "Sketch line thickness" }
                 )
                 Box(Modifier.fillMaxWidth().height(224.dp).clip(RoundedCornerShape(9.dp)).background(Color(PAPER))) {
-                    Image(previewImage, "Sketch preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    Image(previewImage, "Sketch preview", Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                        alpha = SKETCH_GUIDE_ALPHA / 255f)
                     if (!ready && !previewFailed) {
                         CircularProgressIndicator(
                             modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(20.dp)
@@ -235,7 +237,7 @@ private fun brushSample(tool: BrushTool): Bitmap {
 internal fun rgbHex(color: Int): String = String.format(Locale.ROOT, "#%06X", color and 0x00ffffff)
 
 @Composable
-internal fun RgbColorPicker(ink: Int, choose: (Int) -> Unit, dismiss: () -> Unit) {
+internal fun RgbColorPicker(ink: Int, recentColors: List<Int>, choose: (Int) -> Unit, dismiss: () -> Unit) {
     var red by rememberSaveable { mutableStateOf(((ink ushr 16) and 255).toString()) }
     var green by rememberSaveable { mutableStateOf(((ink ushr 8) and 255).toString()) }
     var blue by rememberSaveable { mutableStateOf((ink and 255).toString()) }
@@ -259,6 +261,31 @@ internal fun RgbColorPicker(ink: Int, choose: (Int) -> Unit, dismiss: () -> Unit
                 RgbChannel("Red", red) { red = it }
                 RgbChannel("Green", green) { green = it }
                 RgbChannel("Blue", blue) { blue = it }
+                Text("Recent colors", style = MaterialTheme.typography.labelLarge)
+                if (recentColors.isEmpty()) {
+                    Text("Colors you use will appear here.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (recent in recentColors) {
+                            val isSelected = recent == rgb
+                            Surface(
+                                onClick = {
+                                    red = ((recent ushr 16) and 255).toString()
+                                    green = ((recent ushr 8) and 255).toString()
+                                    blue = (recent and 255).toString()
+                                },
+                                modifier = Modifier.size(44.dp).semantics {
+                                    contentDescription = "Recent color ${rgbHex(recent)}"
+                                    selected = isSelected
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(recent),
+                                border = BorderStroke(if (isSelected) 3.dp else 1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                            ) {}
+                        }
+                    }
+                }
             }
         },
         confirmButton = { Button(onClick = { rgb?.let(choose) }, enabled = rgb != null) { Text("Use color") } },

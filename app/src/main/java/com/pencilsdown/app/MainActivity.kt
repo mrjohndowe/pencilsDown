@@ -46,6 +46,8 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+private const val RECENT_INK_LIMIT = 8
+
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
     background = Color(0xff15161e), surface = Color(0xff1d1f29),
@@ -116,7 +118,11 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var tool by rememberSaveable { mutableStateOf(BrushTool.Ballpoint) }
     val penOnly = LocalPenOnly.current
     var color by rememberSaveable { mutableIntStateOf(studioPalette.first().second) }
-    var active by remember { mutableStateOf<Stroke?>(null) }
+    val colorSettings = remember(context) { context.getSharedPreferences("studio_colors", Context.MODE_PRIVATE) }
+    var recentColors by remember(colorSettings) {
+        mutableStateOf(colorSettings.getString("recent", "").orEmpty().split(',')
+            .mapNotNull(String::toIntOrNull).distinct().take(RECENT_INK_LIMIT))
+    }
     var drawingGesture by remember { mutableStateOf(false) }
     var redo by remember { mutableStateOf<List<IndexedValue<Stroke>>>(emptyList()) }
     var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
@@ -148,6 +154,20 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var posts by remember { mutableStateOf<List<Post>>(emptyList()) }
 
     fun notify(message: String) { scope.launch { snack.showSnackbar(message) } }
+    fun chooseInk(ink: Int) {
+        color = ink
+        val updated = (listOf(ink) + recentColors.filterNot { it == ink }).take(RECENT_INK_LIMIT)
+        if (updated != recentColors) {
+            recentColors = updated
+            colorSettings.edit().putString("recent", updated.joinToString(",")).apply()
+        }
+    }
+    fun autosave(next: Draft) {
+        draft = next
+        store.autosave(next) { error ->
+            notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
+        }
+    }
     fun save(next: Draft): Boolean {
         return try {
             store.save(next)
@@ -230,11 +250,15 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             }
         }
     }
-    fun updateSketch(weight: Float, preview: Bitmap? = null) {
+    fun applySketch(weight: Float, bitmap: Bitmap) {
+        sketch = bitmap
+        autosave(draft.copy(sketch = true, sketchWeight = weight))
+    }
+    fun updateSketch(weight: Float) {
         val reference = photo ?: return
         operation {
-            val result = preview ?: withContext(Dispatchers.Default) { makeSketch(reference, weight) }
-            if (save(draft.copy(sketch = true, sketchWeight = weight))) sketch = result
+            val result = withContext(Dispatchers.Default) { makeSketch(reference, weight) }
+            applySketch(weight, result)
         }
     }
 
@@ -405,22 +429,17 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     val railHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
                     DrawingPad(
                         modifier = Modifier.fillMaxSize(),
-                        draft = draft, active = active, step = if (lesson) step else 3,
+                        draft = draft, step = if (lesson) step else 3,
                         photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse, focused = focusCanvas,
-                        onActive = { active = it },
                         onGestureActive = { drawingGesture = it },
                         onStroke = { stroke ->
                             val leavesMark = stroke.tool != BrushTool.Smudge || (stroke.points.size > 1 && stroke.opacity > 0f)
                             if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
-                                val next = draft.copy(strokes = draft.strokes + stroke)
-                                draft = next
+                                autosave(draft.copy(strokes = draft.strokes + stroke))
                                 redo = emptyList()
-                                store.autosave(next) { error ->
-                                    notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
-                                }
                             }
                         }
                     )
@@ -428,7 +447,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
-                                setInk = { color = it }, openRgb = { showRgbPicker = true },
+                                setInk = ::chooseInk, openRgb = { showRgbPicker = true },
                                 hide = { showBrushControls = false },
                                 modifier = brushPosition)
                         } else {
@@ -547,7 +566,12 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         BrushPicker(tool, select = { tool = it; showBrushPicker = false }, dismiss = { showBrushPicker = false })
     }
     if (showRgbPicker) {
-        RgbColorPicker(color, choose = { color = it; showRgbPicker = false }, dismiss = { showRgbPicker = false })
+        RgbColorPicker(
+            ink = color,
+            recentColors = recentColors,
+            choose = { chooseInk(it); showRgbPicker = false },
+            dismiss = { showRgbPicker = false }
+        )
     }
     recordingPreview?.takeIf { tab == 0 && !drawingGesture }?.let { filename ->
         val file = remember(filename) { File(recordingPreviews, filename) }
@@ -594,8 +618,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             currentSketch = currentSketch,
             currentWeight = draft.sketchWeight,
             apply = { weight, preview ->
+                applySketch(weight, preview)
                 showSketchWeight = false
-                if (weight != draft.sketchWeight) updateSketch(weight, preview)
             },
             dismiss = { showSketchWeight = false }
         )

@@ -32,6 +32,10 @@ internal class InkRenderer {
     private var previewStroke: Stroke? = null
     private var pixels = IntArray(0)
 
+    fun drawStroke(canvas: Canvas, stroke: Stroke, size: Float) {
+        paintStrokes(canvas, listOf(stroke), size, erase)
+    }
+
     fun draw(canvas: Canvas, strokes: List<Stroke>, size: Float, active: Stroke? = null) {
         if (size <= 0f) return
         if (active == null) previewStroke = null
@@ -101,7 +105,7 @@ internal class InkRenderer {
 
     private fun apply(raster: RasterLayer, stroke: Stroke, firstSegment: Int = 1) {
         if (stroke.tool != BrushTool.Smudge) {
-            paintStrokes(raster.canvas, listOf(stroke), raster.edge.toFloat(), erase)
+            drawStroke(raster.canvas, stroke, raster.edge.toFloat())
             return
         }
         if (stroke.opacity <= 0f || firstSegment >= stroke.points.size) return

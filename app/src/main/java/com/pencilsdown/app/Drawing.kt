@@ -15,6 +15,7 @@ data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
 const val BASE_LAYER_ID = "ink"
 const val MAX_SKETCH_WEIGHT = 4f
 const val SKETCH_WEIGHT_STEP = 0.25f
+internal const val SKETCH_GUIDE_ALPHA = 150
 const val LEGACY_BRUSH_RENDERING = 1
 const val CURRENT_BRUSH_RENDERING = 2
 

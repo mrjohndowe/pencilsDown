@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.13
+
+- Improved drawing and zoom responsiveness by keeping the live stroke separate from saved ink.
+- Added eight recent colors to the RGB picker and saved them across sessions.
+- Applied the selected sketch thickness to the canvas immediately and saved it in the draft.
+- Added a stylus hover cursor in Pen only mode to preview the mark position and brush size.
+
 ## 0.1.12
 
 - Applied Pen only to the canvas, controls, menus, and dialogs. Stylus input takes priority, and finger gestures require two contacts.

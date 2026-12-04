@@ -24,6 +24,8 @@ internal class PenTouchSequence {
     private var delivered = emptyList<Int>()
     private var usingPen = false
 
+    fun tracksPen(id: Int): Boolean = usingPen && delivered.singleOrNull() == id
+
     fun reset() {
         delivered = emptyList()
         usingPen = false
@@ -91,6 +93,11 @@ internal class PenInputFilter {
             sequence.reset()
         }
         if (!filtering) return forward(event)
+        if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount == 1 &&
+            downTime == event.downTime && sequence.tracksPen(event.getPointerId(0)) && event.isPenContact(0)) {
+            forward(event)
+            return true
+        }
         val change = when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> ContactChange.Press
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> ContactChange.Release
@@ -169,9 +176,13 @@ internal class PenInputFilter {
     }
 }
 
+private fun MotionEvent.isPenContact(index: Int): Boolean {
+    val tool = getToolType(index)
+    return tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+}
+
 private fun MotionEvent.hasPenContact(): Boolean = (0 until pointerCount).any {
-    val tool = getToolType(it)
-    tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER
+    isPenContact(it)
 }
 
 internal fun MotionEvent.isOtherPointerMotion(): Boolean =
