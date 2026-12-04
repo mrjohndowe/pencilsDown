@@ -28,3 +28,4 @@ gradle-app.setting
 # JDT-specific (Eclipse Java Development Tools)
 .classpath
 pencilsDown-release.p12
+*.log
