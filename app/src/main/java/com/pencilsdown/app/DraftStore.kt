@@ -11,10 +11,20 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-class DraftStore(directory: File) {
-    private val document = AtomicFile(File(directory, "draft.json"))
+private val draftWrites = DraftSaveQueue(drawingExecutor("pencilsDown-draft-save"))
 
-    fun load(): Draft {
+class DraftStore(directory: File) {
+    private val file = File(directory, "draft.json").absoluteFile
+    private val document = AtomicFile(file)
+
+    fun load(): Draft = draftWrites.load(file, ::readDraft)
+
+    fun save(draft: Draft) = draftWrites.save(file, draft, ::writeDraft)
+
+    fun autosave(draft: Draft, onError: (Exception) -> Unit) =
+        draftWrites.enqueue(file, draft, ::writeDraft, onError)
+
+    private fun readDraft(): Draft {
         if (!document.baseFile.exists()) return Draft()
         val json = JSONObject(document.readFully().decodeToString())
         return Draft(
@@ -39,7 +49,7 @@ class DraftStore(directory: File) {
         )
     }
 
-    fun save(draft: Draft) {
+    private fun writeDraft(draft: Draft) {
         val ink = JSONArray()
         for (stroke in draft.strokes) {
             val points = JSONArray()

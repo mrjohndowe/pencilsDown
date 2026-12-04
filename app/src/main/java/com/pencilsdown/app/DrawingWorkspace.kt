@@ -388,10 +388,11 @@ internal fun DrawingPad(
     modifier: Modifier,
     draft: Draft, active: Stroke?, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, opacity: Float, busy: Boolean,
-    recording: Boolean, focused: Boolean,
-    onActive: (Stroke?) -> Unit, onStroke: (Stroke) -> Unit
+    recording: Boolean, preparingTimeLapse: Boolean, focused: Boolean,
+    onActive: (Stroke?) -> Unit, onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val update by rememberUpdatedState(onActive)
+    val gesture by rememberUpdatedState(onGestureActive)
     val complete by rememberUpdatedState(onStroke)
     val inkRenderer = remember { InkRenderer() }
     val visibleInk = remember(draft, active) { draft.visibleInk(active) }
@@ -441,6 +442,7 @@ internal fun DrawingPad(
                         }
                         var pinch = false
                         try {
+                            gesture(true)
                             do {
                                 val event = awaitPointerEvent()
                                 if (penOnly && driver == null && enabled) {
@@ -478,6 +480,7 @@ internal fun DrawingPad(
                             } while (event.changes.any { it.pressed })
                         } finally {
                             update(null)
+                            gesture(false)
                         }
                     }
                 }) {
@@ -497,6 +500,7 @@ internal fun DrawingPad(
         }
         val status = when {
             busy -> "Working…"
+            preparingTimeLapse -> "Preparing time-lapse"
             recording -> "Recording"
             !layer.visible -> "Hidden layer"
             layer.locked -> "Locked layer"

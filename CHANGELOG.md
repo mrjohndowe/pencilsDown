@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11
+
+- Moved stroke autosaves to the background and combined pending writes.
+- Kept drawing and zooming available while time-lapse previews render.
+
 ## 0.1.10
 
 - Added an optional time-lapse export from the drawing menu with a preview before saving.

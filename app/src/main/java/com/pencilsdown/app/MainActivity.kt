@@ -96,6 +96,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     var penOnly by rememberSaveable { mutableStateOf(false) }
     var color by rememberSaveable { mutableIntStateOf(studioPalette.first().second) }
     var active by remember { mutableStateOf<Stroke?>(null) }
+    var drawingGesture by remember { mutableStateOf(false) }
     var redo by remember { mutableStateOf<List<IndexedValue<Stroke>>>(emptyList()) }
     var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
     var showLayers by rememberSaveable { mutableStateOf(true) }
@@ -110,6 +111,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     val selectedInkIndex = draft.strokes.indexOfLast { it.layerId == selectedLayer.id }
     val selectedRedo = redo.lastOrNull { it.value.layerId == selectedLayer.id }
     var recordFrom by rememberSaveable { mutableIntStateOf(-1) }
+    var preparingTimeLapse by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var video by rememberSaveable { mutableStateOf<String?>(null) }
     var recordingPreview by rememberSaveable { mutableStateOf<String?>(null) }
@@ -227,28 +229,40 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
     fun previewTimeLapse(stopRecording: Boolean = false) {
+        if (busy || preparingTimeLapse || recordingPreview != null) return
         val from = if (stopRecording) recordFrom.coerceAtLeast(0) else 0
-        val captured = draft.recordedInk(from)
+        val source = draft
+        val captured = source.recordedInk(from)
+        if (stopRecording) recordFrom = -1
         if (captured.none { it.points.isNotEmpty() }) {
-            if (stopRecording) recordFrom = -1
             notify("Draw on a visible layer to make a time-lapse.")
             return
         }
-        val layerOrder = draft.layers.map { it.id }
-        operation {
-            recordingPreviews.mkdirs()
-            val output = File.createTempFile(
-                "pencilsDown-time-lapse-${System.currentTimeMillis()}-", ".mp4", recordingPreviews
-            )
+        val layerOrder = source.layers.map { it.id }
+        preparingTimeLapse = true
+        scope.launch {
+            var temporary: File? = null
             var kept = false
             try {
-                withContext(Dispatchers.Default) { exportInkVideo(captured, output, layerOrder) }
+                withContext(Dispatchers.IO) {
+                    recordingPreviews.mkdirs()
+                    temporary = File.createTempFile(
+                        "pencilsDown-time-lapse-${System.currentTimeMillis()}-", ".mp4", recordingPreviews
+                    )
+                }
+                val output = requireNotNull(temporary)
+                exportInkVideo(captured, output, layerOrder)
                 previewSaveError = null
                 recordingPreview = output.name
-                if (stopRecording) recordFrom = -1
                 kept = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (stopRecording && draft === source) recordFrom = from
+                notify(error.localizedMessage ?: "Could not prepare the time-lapse.")
             } finally {
-                if (!kept) output.delete()
+                preparingTimeLapse = false
+                if (!kept) temporary?.delete()
             }
         }
     }
@@ -337,7 +351,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     StudioMenuItem("Save drawing", close, !busy && hasVisibleInk) {
                         saveDrawing.launch("pencilsDown-drawing.png")
                     }
-                    StudioMenuItem("Save time-lapse", close, !busy && !recording && hasVisibleInk) {
+                    StudioMenuItem("Save time-lapse", close, !busy && !recording && !preparingTimeLapse && hasVisibleInk) {
                         previewTimeLapse()
                     }
                     StudioMenuItem("Post locally", close, !busy && hasVisibleInk) { captionDialog = true }
@@ -374,13 +388,18 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
-                        busy = busy, recording = recording, focused = focusCanvas,
+                        busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse, focused = focusCanvas,
                         onActive = { active = it },
+                        onGestureActive = { drawingGesture = it },
                         onStroke = { stroke ->
                             val leavesMark = stroke.tool != BrushTool.Smudge || (stroke.points.size > 1 && stroke.opacity > 0f)
-                            if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked } &&
-                                save(draft.copy(strokes = draft.strokes + stroke))) {
+                            if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
+                                val next = draft.copy(strokes = draft.strokes + stroke)
+                                draft = next
                                 redo = emptyList()
+                                store.autosave(next) { error ->
+                                    notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
+                                }
                             }
                         }
                     )
@@ -463,7 +482,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         if (recording) StudioGlyph.Stop else StudioGlyph.Record,
                         if (recording) "Stop recording" else "Start recording",
                         { if (recording) previewTimeLapse(stopRecording = true) else recordFrom = draft.strokes.size },
-                        active = recording, enabled = !busy
+                        active = recording, enabled = !busy && !preparingTimeLapse
                     )
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Browse, "Browse", open) }) { close ->
                         StudioMenuItem("Explore", close) { tab = 1 }
@@ -509,7 +528,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     if (showRgbPicker) {
         RgbColorPicker(color, choose = { color = it; showRgbPicker = false }, dismiss = { showRgbPicker = false })
     }
-    recordingPreview?.let { filename ->
+    recordingPreview?.takeIf { tab == 0 && !drawingGesture }?.let { filename ->
         val file = remember(filename) { File(recordingPreviews, filename) }
         if (file.isFile) {
             RecordingPreview(

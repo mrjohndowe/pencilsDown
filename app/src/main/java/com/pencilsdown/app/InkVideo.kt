@@ -17,6 +17,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -26,6 +27,7 @@ import java.io.File
 
 private const val SIZE = 480
 private const val FPS = 24
+private val timeLapseDispatcher = drawingExecutor("pencilsDown-time-lapse").asCoroutineDispatcher()
 const val PAPER = 0xfffaf6eb.toInt()
 
 internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
@@ -54,7 +56,7 @@ internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
 }
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) {
+suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) = withContext(timeLapseDispatcher) {
     val coroutine = currentCoroutineContext()
     val replay = strokes.filter { it.points.isNotEmpty() }
     val inkRenderer = InkRenderer()
