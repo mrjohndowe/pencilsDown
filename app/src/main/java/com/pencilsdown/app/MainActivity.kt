@@ -48,6 +48,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 private const val RECENT_INK_LIMIT = 8
+private const val PEN_HOVER_CURSOR_PREF = "pen_hover_cursor"
 
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
@@ -118,6 +119,10 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     }
     var tool by rememberSaveable { mutableStateOf(BrushTool.Ballpoint) }
     val penOnly = LocalPenOnly.current
+    val studioSettings = remember(context) { context.getSharedPreferences("studio_settings", Context.MODE_PRIVATE) }
+    var showPenHoverCursor by remember(studioSettings) {
+        mutableStateOf(studioSettings.getBoolean(PEN_HOVER_CURSOR_PREF, true))
+    }
     var color by rememberSaveable { mutableIntStateOf(studioPalette.first().second) }
     val colorSettings = remember(context) { context.getSharedPreferences("studio_colors", Context.MODE_PRIVATE) }
     var recentColors by remember(colorSettings) {
@@ -394,6 +399,10 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     },
                     toggleFocus = { focusCanvas = !focusCanvas }
                 ) { close ->
+                    StudioMenuItem(if (showPenHoverCursor) "Hide pen hover cursor" else "Show pen hover cursor", close) {
+                        showPenHoverCursor = !showPenHoverCursor
+                        studioSettings.edit().putBoolean(PEN_HOVER_CURSOR_PREF, showPenHoverCursor).apply()
+                    }
                     StudioMenuItem("New drawing", close, !busy && !recording) {
                         runCatching { selectDraft(null) }.onFailure { notify("Could not create a draft.") }
                     }
@@ -437,7 +446,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         draft = draft, step = if (lesson) step else 3,
                         photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
-                        layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
+                        layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
+                        opacity = opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse, focused = focusCanvas,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->

@@ -412,7 +412,7 @@ private fun LayerTile(
 internal fun DrawingPad(
     modifier: Modifier,
     draft: Draft, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
-    layer: InkLayer, tool: BrushTool, penOnly: Boolean, opacity: Float, busy: Boolean,
+    layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, focused: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
@@ -420,7 +420,8 @@ internal fun DrawingPad(
     val complete by rememberUpdatedState(onStroke)
     val inkRenderer = remember { InkRenderer() }
     val liveStroke = remember { mutableStateOf<Stroke?>(null, referentialEqualityPolicy()) }
-    val penHover = remember(penOnly, enabled) { mutableStateOf(Offset.Unspecified) }
+    val hoverEnabled = penOnly && enabled && showPenHoverCursor
+    val penHover = remember(hoverEnabled) { mutableStateOf(Offset.Unspecified) }
     val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
@@ -445,8 +446,8 @@ internal fun DrawingPad(
             Box(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
                 .onSizeChanged { edge = it.width }
-                .pointerInput(penOnly, enabled) {
-                    if (!penOnly || !enabled) return@pointerInput
+                .pointerInput(hoverEnabled) {
+                    if (!hoverEnabled) return@pointerInput
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -579,7 +580,7 @@ internal fun DrawingPad(
                         }
                     }
                 }
-                if (penOnly && enabled) {
+                if (hoverEnabled) {
                     Canvas(Modifier.matchParentSize().graphicsLayer()) {
                         val center = penHover.value
                         if (center != Offset.Unspecified) {

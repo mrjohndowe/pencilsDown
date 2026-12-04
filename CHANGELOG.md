@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.15
+
+- Added a saved option to show or hide the Pen only hover cursor from the drawing menu.
+
 ## 0.1.14
 
 - Added a Shadow brush for soft-edged, pressure-sensitive shading.
