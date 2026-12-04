@@ -79,7 +79,9 @@ internal enum class StudioGlyph(val path: String) {
     Highlighter("M7 5 H17 L18 8 V15 L16 18 H8 L6 15 V8 Z M6 14 H18 M9 18 V21 H15 V18 M10 8 H14"),
     FineAirbrush("M3 11 H8 L10 8 H17 L19 10 L14 13 H10 L8 16 H5 L7 13 H3 Z M13 8 V5 H16 V8 M20 9 H22 M20 12 H22"),
     SoftAirbrush("M3 13 H8 L10 9 H16 L18 11 L14 14 H10 L8 18 H5 L7 14 H3 Z M12 9 V5 H16 V9 M19 6 L21 4 M20 11 H23 M19 16 L21 18"),
+    Shadow("M5 13 C5 8 19 8 19 13 C19 18 5 18 5 13 Z M8 13 C8 11 16 11 16 13 C16 15 8 15 8 13 Z M3 13 C3 6 21 6 21 13 C21 20 3 20 3 13 Z"),
     Smudge("M5 15 L10 7 Q11 5 13 6 Q15 7 14 9 L11 13 L17 12 Q20 12 20 15 V16 Q19 20 15 20 H10 Q7 20 5 18 Z M3 7 H7 M2 11 H6 M2 16 H4"),
+    Smear("M4 8 C8 5 13 11 20 7 M4 12 C9 9 13 15 21 11 M4 16 C8 14 11 18 17 16 M4 19 C7 18 9 20 13 19"),
     Drafts("M5 4 H14 L19 9 V20 H5 Z M14 4 V9 H19 M8 13 H16 M8 16 H14"),
     Focus("M9 4 H4 V9 M15 4 H20 V9 M4 15 V20 H9 M20 15 V20 H15"),
     ExitFocus("M4 9 H9 V4 M15 4 V9 H20 M9 20 V15 H4 M20 15 H15 V20"),
@@ -360,7 +362,7 @@ private fun LayerTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val paper = if (layer.visible) Color(0xffeeeae0) else Color(0xffa9a7b2)
-    val inkRenderer = remember { InkRenderer() }
+    val inkRenderer = remember { InkRenderer(cacheCommittedLayers = true) }
     StudioPopup(anchor = { open ->
         Surface(
             modifier = Modifier.fillMaxWidth().aspectRatio(1f),
@@ -469,15 +471,14 @@ internal fun DrawingPad(
                             )
                         }
                         var driver = down.id.takeIf { enabled && (!penOnly || down.isPen()) }
-                        val points = mutableListOf<Dot>()
+                        var points = ArrayList<Dot>()
                         fun showStroke() {
-                            liveStroke.value = Stroke(ink, brush, points.toList(), layer.id, tool, opacity)
+                            liveStroke.value = Stroke(ink, brush, StrokePointPrefix(points), layer.id, tool, opacity)
                         }
                         if (driver != null) {
                             points.add(dot(down))
                             showStroke()
                         }
-                        var pinch = false
                         try {
                             gesture(!penOnly || driver != null)
                             do {
@@ -492,10 +493,11 @@ internal fun DrawingPad(
                                 }
                                 val transforming = event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)
                                 if (transforming) {
-                                    if (!pinch) liveStroke.value = null
-                                    pinch = true
-                                    driver = null
-                                    points.clear()
+                                    if (driver != null) {
+                                        liveStroke.value = null
+                                        points = ArrayList()
+                                        driver = null
+                                    }
                                     val center = event.calculateCentroid(useCurrent = false)
                                     if (center != Offset.Unspecified) transform(zoom * event.calculateZoom(), center, event.calculatePan())
                                 }
@@ -513,7 +515,7 @@ internal fun DrawingPad(
                                         if (finalDot != points.last()) points.add(finalDot)
                                         complete(Stroke(ink, brush, points.toList(), layer.id, tool, opacity))
                                         liveStroke.value = null
-                                        points.clear()
+                                        points = ArrayList()
                                         driver = null
                                     }
                                 }
@@ -545,9 +547,9 @@ internal fun DrawingPad(
                         key(visibleLayer.id) {
                             val strokes = inkByLayer[visibleLayer.id].orEmpty()
                             val editing = visibleLayer.id == layer.id
-                            val hasSmudge = remember(strokes) { strokes.any { it.tool == BrushTool.Smudge } }
-                            if (editing && (hasSmudge || tool == BrushTool.Smudge)) {
-                                // Smudge needs to sample the existing ink on this layer.
+                            val hasInkDrag = remember(strokes) { strokes.any { it.tool.dragsInk } }
+                            if (editing && (hasInkDrag || tool.dragsInk)) {
+                                // Ink-drag tools sample existing ink on this layer.
                                 Canvas(Modifier.matchParentSize().graphicsLayer()) {
                                     val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id }
                                     val ink = if (pending == null) strokes else strokes + pending
@@ -581,11 +583,12 @@ internal fun DrawingPad(
                     Canvas(Modifier.matchParentSize().graphicsLayer()) {
                         val center = penHover.value
                         if (center != Offset.Unspecified) {
-                            val radius = maxOf(5.dp.toPx(), brush * tool.scale * size.width * zoom / 2f)
-                            drawCircle(Color.Black, radius, center, style = OutlineStroke(3.dp.toPx()))
-                            drawCircle(Color.White, radius, center, style = OutlineStroke(1.dp.toPx()))
-                            drawCircle(Color.Black, 2.dp.toPx(), center)
-                            drawCircle(Color.White, 1.dp.toPx(), center)
+                            val radius = (brush * tool.scale * size.width * zoom / 4f)
+                                .coerceIn(3.dp.toPx(), 12.dp.toPx())
+                            drawCircle(Color.Black, radius, center, style = OutlineStroke(2.dp.toPx()))
+                            drawCircle(Color.White, radius, center, style = OutlineStroke(0.8.dp.toPx()))
+                            drawCircle(Color.Black, 1.5.dp.toPx(), center)
+                            drawCircle(Color.White, 0.75.dp.toPx(), center)
                         }
                     }
                 }

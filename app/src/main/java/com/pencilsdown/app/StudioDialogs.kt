@@ -160,8 +160,10 @@ internal val BrushTool.icon: StudioGlyph
         BrushTool.Highlighter -> StudioGlyph.Highlighter
         BrushTool.FineAirbrush -> StudioGlyph.FineAirbrush
         BrushTool.SoftAirbrush -> StudioGlyph.SoftAirbrush
+        BrushTool.Shadow -> StudioGlyph.Shadow
         BrushTool.Eraser -> StudioGlyph.Eraser
         BrushTool.Smudge -> StudioGlyph.Smudge
+        BrushTool.Smear -> StudioGlyph.Smear
     }
 
 @Composable
@@ -220,7 +222,7 @@ private fun brushSample(tool: BrushTool): Bitmap {
             Stroke(ink, 0.087f, path),
             Stroke(ink, 0.052f, listOf(Dot(0.43f, 0.09f), Dot(0.57f, 0.29f)), tool = tool)
         )
-        BrushTool.Smudge -> listOf(
+        BrushTool.Smudge, BrushTool.Smear -> listOf(
             Stroke(0xff8673ac.toInt(), 0.14f, listOf(Dot(0.43f, 0.18f))),
             Stroke(0xff419a94.toInt(), 0.11f, listOf(Dot(0.39f, 0.23f))),
             Stroke(ink, 0.076f, listOf(Dot(0.42f, 0.19f), Dot(0.78f, 0.21f)), tool = tool)

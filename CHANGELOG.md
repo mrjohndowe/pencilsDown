@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14
+
+- Added a Shadow brush for soft-edged, pressure-sensitive shading.
+- Added a Smear brush that pulls existing ink into streaks on the active layer.
+- Made the Pen only hover cursor smaller at all zoom levels.
+- Reduced drawing and recording overhead with lighter stroke updates and draft saves, and paused time-lapse encoding during canvas gestures.
+
 ## 0.1.13
 
 - Improved drawing and zoom responsiveness by keeping the live stroke separate from saved ink.

@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.util.AtomicFile
+import android.util.JsonWriter
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -50,26 +51,47 @@ class DraftStore(directory: File) {
     }
 
     private fun writeDraft(draft: Draft) {
-        val ink = JSONArray()
-        for (stroke in draft.strokes) {
-            val points = JSONArray()
-            for (point in stroke.points) {
-                points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()).put("pressure", point.pressure.toDouble()))
-            }
-            ink.put(JSONObject().put("color", stroke.color).put("width", stroke.width.toDouble())
-                .put("points", points).put("layer", stroke.layerId).put("tool", stroke.tool.name)
-                .put("opacity", stroke.opacity.toDouble()).put("renderVersion", stroke.renderVersion))
-        }
-        val layers = JSONArray()
-        for (layer in draft.layers) layers.put(
-            JSONObject().put("id", layer.id).put("name", layer.name)
-                .put("visible", layer.visible).put("locked", layer.locked)
-        )
-        val json = JSONObject().put("layers", layers).put("ink", ink).put("guide", draft.guide)
-            .put("photo", draft.hasPhoto).put("sketch", draft.sketch).put("sketchWeight", draft.sketchWeight.toDouble())
         val output = document.startWrite()
         try {
-            output.write(json.toString().encodeToByteArray())
+            val json = JsonWriter(output.bufferedWriter(Charsets.UTF_8))
+            json.beginObject()
+            json.name("layers").beginArray()
+            for (layer in draft.layers) {
+                json.beginObject()
+                json.name("id").value(layer.id)
+                json.name("name").value(layer.name)
+                json.name("visible").value(layer.visible)
+                json.name("locked").value(layer.locked)
+                json.endObject()
+            }
+            json.endArray()
+            json.name("ink").beginArray()
+            for (stroke in draft.strokes) {
+                json.beginObject()
+                json.name("color").value(stroke.color.toLong())
+                json.name("width").value(stroke.width.toDouble())
+                json.name("points").beginArray()
+                for (point in stroke.points) {
+                    json.beginObject()
+                    json.name("x").value(point.x.toDouble())
+                    json.name("y").value(point.y.toDouble())
+                    json.name("pressure").value(point.pressure.toDouble())
+                    json.endObject()
+                }
+                json.endArray()
+                json.name("layer").value(stroke.layerId)
+                json.name("tool").value(stroke.tool.name)
+                json.name("opacity").value(stroke.opacity.toDouble())
+                json.name("renderVersion").value(stroke.renderVersion.toLong())
+                json.endObject()
+            }
+            json.endArray()
+            json.name("guide").value(draft.guide)
+            json.name("photo").value(draft.hasPhoto)
+            json.name("sketch").value(draft.sketch)
+            json.name("sketchWeight").value(draft.sketchWeight.toDouble())
+            json.endObject()
+            json.flush()
             document.finishWrite(output)
         } catch (error: Exception) {
             document.failWrite(output)

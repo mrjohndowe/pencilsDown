@@ -41,6 +41,7 @@ import com.pencilsdown.app.social.SocialRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -123,7 +124,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         mutableStateOf(colorSettings.getString("recent", "").orEmpty().split(',')
             .mapNotNull(String::toIntOrNull).distinct().take(RECENT_INK_LIMIT))
     }
-    var drawingGesture by remember { mutableStateOf(false) }
+    val drawingInput = remember { MutableStateFlow(false) }
+    val drawingGesture by drawingInput.collectAsState()
     var redo by remember { mutableStateOf<List<IndexedValue<Stroke>>>(emptyList()) }
     var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
     var showLayers by rememberSaveable { mutableStateOf(true) }
@@ -296,7 +298,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                     )
                 }
                 val output = requireNotNull(temporary)
-                exportInkVideo(captured, output, layerOrder)
+                exportInkVideo(captured, output, layerOrder, drawingInput)
                 previewSaveError = null
                 recordingPreview = output.name
                 kept = true
@@ -316,7 +318,10 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     val canEditHistory = !busy && !recording && !selectedLayer.locked
     val canUndo = canEditHistory && selectedInkIndex >= 0
     val canRedo = canEditHistory && selectedRedo != null
-    val hasVisibleInk = remember(draft) { draft.visibleInk().isNotEmpty() }
+    val hasVisibleInk = remember(draft.layers, draft.strokes) {
+        val visibleLayers = draft.layers.filter { it.visible }.map { it.id }.toSet()
+        draft.strokes.any { it.layerId in visibleLayers }
+    }
 
     fun undoStroke() {
         if (!canUndo) return
@@ -434,9 +439,9 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, opacity = opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse, focused = focusCanvas,
-                        onGestureActive = { drawingGesture = it },
+                        onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
-                            val leavesMark = stroke.tool != BrushTool.Smudge || (stroke.points.size > 1 && stroke.opacity > 0f)
+                            val leavesMark = !stroke.tool.dragsInk || (stroke.points.size > 1 && stroke.opacity > 0f)
                             if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
                                 autosave(draft.copy(strokes = draft.strokes + stroke))
                                 redo = emptyList()

@@ -19,7 +19,10 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -56,16 +59,19 @@ internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
 }
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List<String>) = withContext(timeLapseDispatcher) {
+suspend fun exportInkVideo(
+    strokes: List<Stroke>, output: File, layerOrder: List<String>, drawingActive: StateFlow<Boolean>
+) = withContext(timeLapseDispatcher) {
     val coroutine = currentCoroutineContext()
     val replay = strokes.filter { it.points.isNotEmpty() }
-    val inkRenderer = InkRenderer()
+    val inkRenderer = InkRenderer(cacheCommittedLayers = true)
     val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
     val framePoints = timeLapseFramePoints(replay)
     require(framePoints.isNotEmpty())
     val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val pixels = IntArray(SIZE * SIZE)
+    val lumaRow = ByteArray(SIZE)
     val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIZE, SIZE).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         setInteger(MediaFormat.KEY_BIT_RATE, 1_800_000)
@@ -86,6 +92,13 @@ suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List
         var lastProgress = android.os.SystemClock.elapsedRealtime()
         while (!done) {
             coroutine.ensureActive()
+            if (drawingActive.value) {
+                do {
+                    drawingActive.first { !it }
+                    delay(120)
+                } while (drawingActive.value)
+                lastProgress = android.os.SystemClock.elapsedRealtime()
+            }
             if (frame <= framePoints.size) {
                 val input = codec.dequeueInputBuffer(5_000)
                 if (input >= 0) {
@@ -98,7 +111,7 @@ suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List
                         val partial = frameInk.lastOrNull()?.takeUnless { it === replay[frameInk.lastIndex] }
                         inkRenderer.draw(canvas, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, SIZE.toFloat(), partial)
                         bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
-                        requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels) }
+                        requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels, lumaRow) }
                         codec.queueInputBuffer(input, 0, SIZE * SIZE * 3 / 2, pts, 0)
                     }
                     frame++
@@ -137,29 +150,37 @@ suspend fun exportInkVideo(strokes: List<Stroke>, output: File, layerOrder: List
     }
 }
 
-private fun writeYuv(image: Image, pixels: IntArray) {
+private fun writeYuv(image: Image, pixels: IntArray, lumaRow: ByteArray) {
     check(image.format == ImageFormat.YUV_420_888)
     val planes = image.planes
-    val lumaRow = ByteArray(SIZE)
     val luma = planes[0]
+    val u = planes[1]
+    val v = planes[2]
+    val lumaBuffer = luma.buffer
+    val uBuffer = u.buffer
+    val vBuffer = v.buffer
+    val lumaStride = luma.rowStride
+    val uStride = u.rowStride
+    val vStride = v.rowStride
+    val uPixelStride = u.pixelStride
+    val vPixelStride = v.pixelStride
     for (y in 0 until SIZE) {
+        val hasChroma = y % 2 == 0
         for (x in 0 until SIZE) {
             val color = pixels[y * SIZE + x]
             val r = color shr 16 and 255
             val g = color shr 8 and 255
             val b = color and 255
             lumaRow[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
-            if (x % 2 == 0 && y % 2 == 0) {
-                val u = planes[1]
-                val v = planes[2]
-                u.buffer.put(y / 2 * u.rowStride + x / 2 * u.pixelStride,
+            if (hasChroma && x % 2 == 0) {
+                uBuffer.put(y / 2 * uStride + x / 2 * uPixelStride,
                     (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
-                v.buffer.put(y / 2 * v.rowStride + x / 2 * v.pixelStride,
+                vBuffer.put(y / 2 * vStride + x / 2 * vPixelStride,
                     (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
             }
         }
-        luma.buffer.position(y * luma.rowStride)
-        luma.buffer.put(lumaRow)
+        lumaBuffer.position(y * lumaStride)
+        lumaBuffer.put(lumaRow)
     }
 }
 

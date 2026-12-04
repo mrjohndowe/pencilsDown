@@ -21,8 +21,8 @@ fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
     InkRenderer().draw(canvas, strokes, size)
 }
 
-/** Smudge reads from a transparent raster of the current layer, never from the paper or other layers. */
-internal class InkRenderer {
+/** Ink-drag tools sample a transparent raster of the current layer. */
+internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
     private val layers = LinkedHashMap<String, RasterLayer>(MAX_CACHED_LAYERS, 0.75f, true)
     private val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -46,7 +46,7 @@ internal class InkRenderer {
             while (end < strokes.size && strokes[end].layerId == id) end++
             val layer = strokes.subList(start, end)
             when {
-                layer.any { it.tool == BrushTool.Smudge } -> {
+                cacheCommittedLayers || layer.any { it.tool.dragsInk } -> {
                     val edge = size.roundToInt().coerceIn(1, MAX_LAYER_EDGE)
                     val raster = layerRaster(id, edge)
                     val pending = active.takeIf { layer.last() === it }
@@ -89,7 +89,7 @@ internal class InkRenderer {
             previewBase = null
         }
         val prior = previewStroke
-        val append = stroke.tool == BrushTool.Smudge && previewBase === base && previewRevision == base.revision &&
+        val append = stroke.tool.dragsInk && previewBase === base && previewRevision == base.revision &&
             prior != null && prior.copy(points = stroke.points) == stroke &&
             prior.points.size <= stroke.points.size && prior.points.indices.all { prior.points[it] == stroke.points[it] }
         if (!append) {
@@ -104,7 +104,7 @@ internal class InkRenderer {
     }
 
     private fun apply(raster: RasterLayer, stroke: Stroke, firstSegment: Int = 1) {
-        if (stroke.tool != BrushTool.Smudge) {
+        if (!stroke.tool.dragsInk) {
             drawStroke(raster.canvas, stroke, raster.edge.toFloat())
             return
         }
@@ -113,7 +113,7 @@ internal class InkRenderer {
         if (pixels.size < edge * edge) pixels = IntArray(edge * edge)
         raster.bitmap.getPixels(pixels, 0, edge, 0, 0, edge, edge)
         val radius = (stroke.width * stroke.tool.scale * edge / 2f).coerceIn(1f, edge.toFloat())
-        smudgePixels(pixels, edge, stroke.points, radius, stroke.opacity, firstSegment)
+        dragInkPixels(pixels, edge, stroke.points, radius, stroke.opacity, stroke.tool, firstSegment)
         raster.bitmap.setPixels(pixels, 0, edge, 0, 0, edge, edge)
     }
 
@@ -125,21 +125,27 @@ internal class InkRenderer {
     }
 }
 
-internal fun smudgePixels(
-    pixels: IntArray, edge: Int, points: List<Dot>, radius: Float, strength: Float, firstSegment: Int = 1
+internal fun dragInkPixels(
+    pixels: IntArray, edge: Int, points: List<Dot>, radius: Float, strength: Float,
+    tool: BrushTool, firstSegment: Int = 1
 ) {
     if (points.size < 2 || radius <= 0f || strength <= 0f) return
+    val smear = tool == BrushTool.Smear
     val reach = ceil(radius).toInt()
     val patch = IntArray((reach * 2 + 1) * (reach * 2 + 1))
     val radiusSquared = radius * radius
-    val amount = strength.coerceIn(0f, 1f) * 0.90f
+    val amount = strength.coerceIn(0f, 1f) * if (smear) 0.98f else 0.90f
 
     for (index in firstSegment.coerceAtLeast(1) until points.size) {
         val from = points[index - 1]
         val to = points[index]
         val dx = (to.x - from.x) * edge
         val dy = (to.y - from.y) * edge
-        val steps = ceil(hypot(dx, dy) / maxOf(1f, radius * 0.45f)).toInt()
+        val distance = hypot(dx, dy)
+        if (distance == 0f) continue
+        val steps = ceil(distance / maxOf(1f, radius * 0.45f)).toInt()
+        val directionX = if (smear) dx / distance else 0f
+        val directionY = if (smear) dy / distance else 0f
         var oldX = (from.x * edge).roundToInt().coerceIn(0, edge - 1)
         var oldY = (from.y * edge).roundToInt().coerceIn(0, edge - 1)
         for (step in 1..steps) {
@@ -157,13 +163,19 @@ internal fun smudgePixels(
             for (row in top..bottom) for (column in left..right) {
                 val localX = column - x
                 val localY = row - y
-                val falloff = 1f - (localX * localX + localY * localY) / radiusSquared
+                val radialDistance = localX * localX + localY * localY
+                val falloff = if (smear) {
+                    // Narrow the footprint across the drag so it leaves a directional streak.
+                    val across = localX * directionY - localY * directionX
+                    1f - (radialDistance + 1.8f * across * across) / radiusSquared
+                } else 1f - radialDistance / radiusSquared
                 val destination = pixels[row * edge + column]
                 val sampleX = column - shiftX
                 val sampleY = row - shiftY
                 val mixed = if (falloff > 0f && sampleX in 0 until edge && sampleY in 0 until edge) {
                     val source = pixels[sampleY * edge + sampleX]
-                    mixInk(destination, source, amount * falloff * falloff)
+                    val transfer = if (smear) amount * minOf(1f, falloff * 2f) else amount * falloff * falloff
+                    mixInk(destination, source, transfer)
                 } else destination
                 patch[(row - top) * rowWidth + column - left] = mixed
             }
@@ -199,9 +211,27 @@ internal fun paintSpecialBrush(canvas: Canvas, stroke: Stroke, size: Float, widt
             alpha = 85, round = false)
         BrushTool.Graphite -> paintGrain(canvas, stroke, size, width, soft = false)
         BrushTool.SoftPencil -> paintGrain(canvas, stroke, size, width, soft = true)
+        BrushTool.Shadow -> paintShadow(canvas, stroke, size, width)
         else -> return false
     }
     return true
+}
+
+private fun paintShadow(canvas: Canvas, stroke: Stroke, size: Float, width: Float) {
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = stroke.color }
+    val opacity = stroke.opacity.coerceIn(0f, 1f) * stroke.tool.opacity / 255f
+    val bands = 8
+    var appliedOpacity = 0f
+    for (band in bands downTo 1) {
+        val depth = (bands - band + 1) / bands.toFloat()
+        val targetOpacity = opacity * depth * depth
+        // Composite each band up to its target alpha to keep the shading even through overlaps.
+        val alpha = ((targetOpacity - appliedOpacity) / (1f - appliedOpacity) * 255f).roundToInt()
+        if (alpha <= 0) continue
+        paint.alpha = alpha
+        canvas.drawPath(pressureStrokePath(stroke.points, size, width * band / bands), paint)
+        appliedOpacity += (1f - appliedOpacity) * (alpha / 255f)
+    }
 }
 
 private fun paintNib(
