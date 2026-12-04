@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Applied Pen only to the canvas, controls, menus, and dialogs. Stylus input takes priority, and finger gestures require two contacts.
+
 ## 0.1.11
 
 - Moved stroke autosaves to the background and combined pending writes.

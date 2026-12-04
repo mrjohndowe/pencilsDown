@@ -1,0 +1,96 @@
+package com.pencilsdown.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PenInputTest {
+    private val first = Contact(1, ContactKind.Finger)
+    private val second = Contact(2, ContactKind.Finger)
+    private val pen = Contact(3, ContactKind.Pen)
+    private val mouse = Contact(4, ContactKind.Other)
+
+    @Test fun ignoresOneFingerAndMixedNonPenContacts() {
+        val input = PenTouchSequence()
+
+        assertTrue(input.advance(listOf(first), ContactChange.Press, first.id).isEmpty())
+        assertTrue(input.advance(listOf(first, mouse), ContactChange.Press, mouse.id).isEmpty())
+        assertTrue(input.advance(listOf(first, mouse), ContactChange.Move).isEmpty())
+        assertTrue(input.advance(listOf(first), ContactChange.Release, first.id).isEmpty())
+    }
+
+    @Test fun admitsTwoFingersAndEndsTheGestureWhenEitherLifts() {
+        val input = PenTouchSequence()
+        val pair = listOf(first, second)
+        input.advance(listOf(first), ContactChange.Press, first.id)
+
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Down, listOf(1), 1), TouchDelivery(TouchAction.PointerDown, listOf(1, 2), 2)),
+            input.advance(pair, ContactChange.Press, second.id)
+        )
+        assertEquals(listOf(TouchDelivery(TouchAction.Move, listOf(1, 2))), input.advance(pair, ContactChange.Move))
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.PointerUp, listOf(1, 2), 2), TouchDelivery(TouchAction.Up, listOf(1), 1)),
+            input.advance(pair, ContactChange.Release, second.id)
+        )
+        assertTrue(input.advance(listOf(first), ContactChange.Move).isEmpty())
+    }
+
+    @Test fun continuesAThreeFingerGestureAfterOneFingerLifts() {
+        val input = PenTouchSequence()
+        val pair = listOf(first, second)
+        val third = Contact(5, ContactKind.Finger)
+        input.advance(pair, ContactChange.Press, second.id)
+
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.PointerDown, listOf(1, 2, 5), 5)),
+            input.advance(pair + third, ContactChange.Press, third.id)
+        )
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.PointerUp, listOf(1, 2, 5), 1)),
+            input.advance(pair + third, ContactChange.Release, first.id)
+        )
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Move, listOf(2, 5))),
+            input.advance(listOf(second, third), ContactChange.Move)
+        )
+    }
+
+    @Test fun holdingOneFingerCanQualifyAnotherTap() {
+        val input = PenTouchSequence()
+        val pair = listOf(first, second)
+        val press = input.advance(pair, ContactChange.Press, second.id)
+        input.advance(pair, ContactChange.Release, second.id)
+        assertEquals(press, input.advance(pair, ContactChange.Press, second.id))
+    }
+
+    @Test fun penTakesPriorityAndCancelsActiveFingerControls() {
+        val input = PenTouchSequence()
+        val pair = listOf(first, second)
+        input.advance(pair, ContactChange.Press, second.id)
+        val mixed = pair + pen + mouse
+
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Cancel, listOf(1, 2)), TouchDelivery(TouchAction.Down, listOf(3), 3)),
+            input.advance(mixed, ContactChange.Press, pen.id)
+        )
+        assertEquals(listOf(TouchDelivery(TouchAction.Move, listOf(3))), input.advance(mixed, ContactChange.Move))
+        assertEquals(listOf(TouchDelivery(TouchAction.Up, listOf(3), 3)), input.advance(mixed, ContactChange.Release, pen.id))
+        assertTrue(input.advance(pair, ContactChange.Move).isEmpty())
+    }
+
+    @Test fun tracksPenWithAPalmAlreadyOnTheScreen() {
+        val input = PenTouchSequence()
+        input.advance(listOf(first), ContactChange.Press, first.id)
+
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Down, listOf(3), 3)),
+            input.advance(listOf(first, pen), ContactChange.Press, pen.id)
+        )
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Cancel, listOf(3))),
+            input.advance(listOf(first, pen), ContactChange.Cancel)
+        )
+        assertTrue(input.advance(listOf(first), ContactChange.Move).isEmpty())
+    }
+}

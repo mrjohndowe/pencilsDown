@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -52,31 +53,51 @@ private val dark = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private var penOnly by mutableStateOf(false)
+    private val penInput = PenInputFilter()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_PencilsDown)
         super.onCreate(savedInstanceState)
+        penOnly = savedInstanceState?.getBoolean("penOnly") ?: false
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0xff15161e.toInt()))
         val library = DraftLibrary(this)
         val community = LocalSocialRepository(this)
         setContent {
             MaterialTheme(colorScheme = dark) {
-                var selected by rememberSaveable { mutableStateOf(library.selected()) }
-                key(selected) {
-                    val folder = remember { library.directory(selected) }
-                    val store = remember { DraftStore(folder) }
-                    val photos = remember { LocalPhoto(this, folder) }
-                    Studio(store, photos, community, community::installExamples, library, selected,
-                        selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) })
+                CompositionLocalProvider(LocalPenOnly provides penOnly) {
+                    var selected by rememberSaveable { mutableStateOf(library.selected()) }
+                    key(selected) {
+                        val folder = remember { library.directory(selected) }
+                        val store = remember { DraftStore(folder) }
+                        val photos = remember { LocalPhoto(this, folder) }
+                        Studio(
+                            store, photos, community, community::installExamples, library, selected,
+                            selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
+                            togglePenOnly = { penOnly = !penOnly }
+                        )
+                    }
                 }
             }
         }
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("penOnly", penOnly)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepository, seed: () -> Unit,
-    library: DraftLibrary, selectedDraft: String, selectDraft: (String?) -> Unit) {
+    library: DraftLibrary, selectedDraft: String, selectDraft: (String?) -> Unit, togglePenOnly: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -93,7 +114,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         SliderState(value = 1f)
     }
     var tool by rememberSaveable { mutableStateOf(BrushTool.Ballpoint) }
-    var penOnly by rememberSaveable { mutableStateOf(false) }
+    val penOnly = LocalPenOnly.current
     var color by rememberSaveable { mutableIntStateOf(studioPalette.first().second) }
     var active by remember { mutableStateOf<Stroke?>(null) }
     var drawingGesture by remember { mutableStateOf(false) }
@@ -452,8 +473,8 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
                         active = tool == BrushTool.Eraser)
                     StudioIconButton(StudioGlyph.Smudge, "Smudge", { tool = BrushTool.Smudge },
                         active = tool == BrushTool.Smudge)
-                    StudioIconButton(StudioGlyph.Pen, if (penOnly) "Allow finger drawing" else "Pen only",
-                        { penOnly = !penOnly }, active = penOnly)
+                    StudioIconButton(StudioGlyph.Pen, if (penOnly) "Turn off Pen only" else "Turn on Pen only",
+                        togglePenOnly, active = penOnly)
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (photo != null) {
@@ -587,7 +608,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
     deletingLayer?.let { layer ->
-        AlertDialog(onDismissRequest = { deletingLayer = null }, title = { Text("Delete ${layer.name}?") },
+        StudioAlertDialog(onDismissRequest = { deletingLayer = null }, title = { Text("Delete ${layer.name}?") },
             text = { Text("This removes the layer and all its strokes.") },
             dismissButton = { TextButton(onClick = { deletingLayer = null }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = {
@@ -602,7 +623,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
     if (showingDrafts) {
         val entries = remember { library.list() }
         val dateFormat = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT) }
-        AlertDialog(onDismissRequest = { showingDrafts = false }, title = { Text("Local drafts") },
+        StudioAlertDialog(onDismissRequest = { showingDrafts = false }, title = { Text("Local drafts") },
             text = {
                 Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                     if (entries.isEmpty()) Text("Your saved drawings will appear here.")
@@ -619,7 +640,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
             confirmButton = { TextButton(onClick = { showingDrafts = false }) { Text("Close") } })
     }
     if (lessonVideo) {
-        AlertDialog(onDismissRequest = { lessonVideo = false }, title = { Text("Draw a flower") },
+        StudioAlertDialog(onDismissRequest = { lessonVideo = false }, title = { Text("Draw a flower") },
             text = {
                 AndroidView(
                     factory = { viewContext ->
@@ -645,7 +666,7 @@ private fun Studio(store: DraftStore, photos: LocalPhoto, community: SocialRepos
         }
     }
     if (clearDialog) {
-        AlertDialog(onDismissRequest = { clearDialog = false }, title = { Text("Clear ${selectedLayer.name}?") },
+        StudioAlertDialog(onDismissRequest = { clearDialog = false }, title = { Text("Clear ${selectedLayer.name}?") },
             text = { Text("All strokes on this layer will be removed.") },
             dismissButton = { TextButton(onClick = { clearDialog = false }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = {
@@ -728,7 +749,7 @@ private fun PostCard(post: Post, enabled: Boolean, loadArtwork: suspend (Post) -
 private fun TextDialog(title: String, label: String, action: String, allowBlank: Boolean = false,
     initial: String = "", dismiss: () -> Unit, submit: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) },
+    StudioAlertDialog(onDismissRequest = dismiss, title = { Text(title) },
         text = { OutlinedTextField(text, { text = it.take(280) }, label = { Text(label) }) },
         confirmButton = { TextButton(enabled = allowBlank || text.isNotBlank(), onClick = { submit(text.trim()) }) { Text(action) } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })

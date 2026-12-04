@@ -136,10 +136,28 @@ internal fun StudioPopup(
     content: @Composable (close: () -> Unit) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val close = { expanded = false }
     Box(modifier) {
         anchor { expanded = true }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            content { expanded = false }
+        if (LocalPenOnly.current) {
+            if (expanded) {
+                StudioDialog(onDismissRequest = close) {
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                        Column(Modifier.widthIn(min = 176.dp, max = 328.dp).heightIn(max = 440.dp).padding(vertical = 4.dp)) {
+                            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                content(close)
+                            }
+                            TextButton(onClick = close, modifier = Modifier.align(Alignment.End).padding(end = 8.dp)) {
+                                Text("Close")
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            DropdownMenu(expanded = expanded, onDismissRequest = close) {
+                content(close)
+            }
         }
     }
 }
@@ -442,7 +460,7 @@ internal fun DrawingPad(
                         }
                         var pinch = false
                         try {
-                            gesture(true)
+                            gesture(!penOnly || driver != null)
                             do {
                                 val event = awaitPointerEvent()
                                 if (penOnly && driver == null && enabled) {
@@ -452,7 +470,8 @@ internal fun DrawingPad(
                                         points.add(dot(pen))
                                     }
                                 }
-                                if (event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)) {
+                                val transforming = event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)
+                                if (transforming) {
                                     if (!pinch) update(null)
                                     pinch = true
                                     driver = null
@@ -476,6 +495,7 @@ internal fun DrawingPad(
                                         driver = null
                                     }
                                 }
+                                if (penOnly) gesture(driver != null || transforming)
                                 event.changes.forEach { it.consume() }
                             } while (event.changes.any { it.pressed })
                         } finally {

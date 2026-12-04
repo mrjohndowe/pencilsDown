@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.11. Open the drawing options menu to see the installed version.
+pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.12. Open the drawing options menu to see the installed version.
 
 ## Build and install
 
@@ -25,7 +25,7 @@ On Windows, if Java reports a certificate error and your network certificate is 
 
 ## Drawing and local community
 
-- Draw with touch or stylus, or turn on Pen only to use a stylus for ink. Open Brushes to see an icon and a stroke sample for each tool. The fountain pen uses an angled nib, the pencils have distinct grain, the marker and highlighter use broad tips, and the two airbrushes have different falloff.
+- Turn on Pen only to draw with a stylus and use two fingers for canvas gestures. Pen only also requires the pen or two fingers for app controls, menus, and dialogs. Hold one finger on empty space and tap a control with the second finger. Open Brushes to see an icon and a stroke sample for each tool. The fountain pen uses an angled nib, the pencils have distinct grain, the marker and highlighter use broad tips, and the two airbrushes have different falloff.
 - Pinch to zoom and drag with two fingers to pan. Tap the zoom percentage to change or reset zoom. Use Undo and Redo in the top toolbar for the selected layer. Use Focus canvas to hide or restore the floating panels.
 - Tap the Layers icon in the top toolbar to open or hide the right panel. Tap a thumbnail to select its layer, tap the eye to toggle visibility, and tap the lock to protect its strokes. Hold a thumbnail to move, rename, or delete its layer.
 - Use the left rail to control size, opacity, and color. Tap the color swatch and choose RGB color to enter or slide the red, green, and blue channels from 0 to 255. Smudge drags existing ink within the selected layer. Its strength follows the opacity slider, and Undo removes the last smudge on that layer.
