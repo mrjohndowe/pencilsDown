@@ -1,6 +1,6 @@
 # pencilsDown for Android
 
-pencilsDown is a dark-mode drawing studio with a local community preview. This is version 0.1.12. Open the drawing options menu to see the installed version.
+pencilsDown is a dark-mode drawing studio with a local community preview and a public drawing gallery. Open the drawing options menu to see the installed version.
 
 ## Build and install
 
@@ -33,11 +33,26 @@ On Windows, if Java reports a certificate error and your network certificate is 
 - Import opens Android's document picker and displays the full image in color at full opacity. Make sketch converts the reference to a grayscale sketch with fine details for tracing. Use Sketch line thickness to preview quarter-step adjustments from 1.00 to 5.00, then tap Apply to keep the setting. Toggle between the photo and sketch, remove it, or use Share sketch to export the generated image.
 - Save drawing exports a PNG of the current ink. Open Drawing options and choose Save time-lapse to preview an MP4 of the draft's visible strokes. Use Record and Stop to preview just the new ink from a recording session. Both time-lapse options skip pauses. You can keep drawing and zooming while the preview is prepared. Choose Save video to keep the H.264 MP4 or Discard to return to the drawing. Saved videos go to Movies/pencilsDown on Android 10 or later and to app storage on earlier devices. Drawing options can share a saved video or save a copy.
 - Post locally renders pen strokes as a PNG and adds them to Trending Works. The preview includes sample artists, likes, comments, and follows that persist on the device.
+- Select **NSFW** before posting locally to hide the image and caption until someone chooses **Show drawing**.
 - Photo import and export use Android's document picker and Android sharing. This build declares no broad storage permission.
 
 ## Social backend boundary
 
 The Compose screens use `social/SocialRepository.kt` for publishing, feed access, likes, comments and follows. `LocalSocialRepository` is the on-device implementation. A production implementation would need authenticated accounts, network-backed post and comment storage, artwork hosting, server-side ranking and challenges, moderation and reporting, and push notification delivery with the Android 13+ runtime permission. The community preview and challenge prompt run locally.
+
+## Public drawing gallery
+
+Enable **Settings → Pages → Deploy from a branch → main → /docs** after merging the gallery and leave repository Issues enabled. The Android Community screen links to the [public gallery](https://mrjohndowe.github.io/pencilsDown/).
+
+To submit from Android, use **Save drawing** to export a PNG, then open the public gallery and choose **Submit a drawing** to attach it. For PENUP, use its Share menu to submit a public artwork link with the artist's handle. Artists can also attach authorized exports. The starter gallery links to official PENUP features and plays three artist showcases through YouTube.
+
+For each approved submission, add an entry to `docs/drawings.json` with `title`, `artist`, `source` (`pencilsDown` or `PENUP`), and `nsfw` (a JSON boolean). Include at least one of these fields:
+
+- `image` for an authorized PNG, JPEG, or WebP in `docs/artwork/`. Use a path such as `artwork/sunset.png` and provide `alt` text.
+- `url` for the public HTTPS original. Use this for PENUP recommendations without an authorized export.
+- `youtube` for a public YouTube video ID if the source publishes an embeddable showcase.
+
+An optional `caption` appears with the credit. Review artwork and links for permission and [GitHub's site policies](https://docs.github.com/en/site-policy/acceptable-use-policies/github-acceptable-use-policies) before merging. GitHub issues and published files are public. The NSFW tag hides previews in the gallery and does not restrict access to the underlying files.
 
 ## Verification
 

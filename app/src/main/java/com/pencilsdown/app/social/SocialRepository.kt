@@ -14,13 +14,14 @@ data class Post(
     val reactions: Int,
     val liked: Boolean,
     val comments: List<String>,
-    val following: Boolean
+    val following: Boolean,
+    val nsfw: Boolean = false
 )
 
 interface SocialRepository {
     suspend fun feed(): List<Post>
     suspend fun loadArtwork(post: Post): ByteArray?
-    suspend fun publish(caption: String, artwork: ByteArray)
+    suspend fun publish(caption: String, artwork: ByteArray, nsfw: Boolean)
     suspend fun toggleLike(postId: String)
     suspend fun comment(postId: String, message: String)
     suspend fun toggleFollow(author: String)
@@ -39,7 +40,7 @@ class LocalSocialRepository(context: Context) : SocialRepository {
             val comments = row.getJSONArray("comments")
             Post(row.getString("id"), author, row.getString("caption"),
                 row.optString("art").ifBlank { null }, row.getInt("reactions"), row.getBoolean("liked"),
-                List(comments.length()) { comments.getString(it) }, author in follows)
+                List(comments.length()) { comments.getString(it) }, author in follows, row.optBoolean("nsfw"))
         }
     }
 
@@ -51,12 +52,12 @@ class LocalSocialRepository(context: Context) : SocialRepository {
         return if (image.isFile) image.readBytes() else null
     }
 
-    override suspend fun publish(caption: String, artwork: ByteArray) {
+    override suspend fun publish(caption: String, artwork: ByteArray, nsfw: Boolean) {
         val id = UUID.randomUUID().toString()
         val file = File(directory, "$id.png")
         file.writeBytes(artwork)
         try {
-            write(listOf(Post(id, "You", caption, id, 0, false, emptyList(), false)) + read())
+            write(listOf(Post(id, "You", caption, id, 0, false, emptyList(), false, nsfw)) + read())
         } catch (error: Exception) {
             file.delete()
             throw error
@@ -85,7 +86,7 @@ class LocalSocialRepository(context: Context) : SocialRepository {
         for (post in posts) rows.put(
             JSONObject().put("id", post.id).put("author", post.author).put("caption", post.caption)
                 .put("art", post.artwork.orEmpty()).put("reactions", post.reactions)
-                .put("liked", post.liked).put("comments", JSONArray(post.comments))
+                .put("liked", post.liked).put("comments", JSONArray(post.comments)).put("nsfw", post.nsfw)
         )
         check(preferences.edit().putString("posts", rows.toString()).commit())
     }

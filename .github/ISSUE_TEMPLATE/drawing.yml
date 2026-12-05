@@ -1,0 +1,62 @@
+name: Submit a drawing
+description: Submit your own drawing or recommend a PENUP work for gallery review.
+title: "Drawing submission: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submissions are visible on GitHub. A maintainer reviews them before they appear in the gallery.
+        You can attach artwork you have permission to publish or recommend a public PENUP link.
+  - type: input
+    id: drawing-title
+    attributes:
+      label: Drawing title
+    validations:
+      required: true
+  - type: input
+    id: artist
+    attributes:
+      label: Artist name or handle
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Source
+      options:
+        - pencilsDown
+        - PENUP
+    validations:
+      required: true
+  - type: input
+    id: original
+    attributes:
+      label: Public artwork link
+      description: For a PENUP recommendation, paste the link from the drawing's Share menu. Include the original link with PENUP image uploads when available.
+  - type: upload
+    id: image
+    attributes:
+      label: Artwork file
+      description: Use PNG, JPEG, or WebP. Leave blank for a link-only recommendation.
+  - type: textarea
+    id: caption
+    attributes:
+      label: Caption and image description
+      description: Tell us about the work and describe what appears in the image.
+  - type: dropdown
+    id: nsfw
+    attributes:
+      label: NSFW
+      description: Flag sensitive artwork for a content warning. Submissions still follow GitHub's content rules.
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Publication permission
+      options:
+        - label: Any attached artwork is mine or I have the artist's permission to publish it in the gallery.
+          required: true

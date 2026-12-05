@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
@@ -51,6 +52,7 @@ import java.io.File
 private const val RECENT_INK_LIMIT = 8
 private const val PEN_HOVER_CURSOR_PREF = "pen_hover_cursor"
 private const val LAST_BRUSH_PREF = "last_brush"
+private const val GALLERY_URL = "https://mrjohndowe.github.io/pencilsDown/"
 
 private val dark = darkColorScheme(
     primary = Color(0xffdbef9d), onPrimary = Color(0xff222b0b),
@@ -600,6 +602,13 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     Button(enabled = !busy, onClick = { picker.launch("image/*"); tab = 0 }) { Text("Photo Drawing") }
                 } else {
                     Text("Trending Works", style = MaterialTheme.typography.headlineSmall)
+                    OutlinedButton(onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GALLERY_URL)))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            notify("No browser is available.")
+                        }
+                    }) { Text("Open public gallery") }
                     Text("Community preview · saved on this device", style = MaterialTheme.typography.bodyMedium)
                     for (post in posts) key(post.id) {
                         PostCard(post, !busy, community::loadArtwork,
@@ -730,10 +739,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             confirmButton = { TextButton(onClick = { lessonVideo = false }) { Text("Back to drawing") } })
     }
     if (captionDialog) {
-        TextDialog("Post your drawing", "Caption", "Post", allowBlank = true, dismiss = { captionDialog = false }) { caption ->
+        PostDrawingDialog(dismiss = { captionDialog = false }) { caption, nsfw ->
             captionDialog = false
             val strokes = draft.visibleInk()
-            social { community.publish(caption, encodeInk(strokes)) }
+            social { community.publish(caption, encodeInk(strokes), nsfw) }
             tab = 2
         }
     }
@@ -776,40 +785,30 @@ private fun LessonGroup(title: String, lessons: List<Lesson>, enabled: Boolean, 
 @Composable
 private fun PostCard(post: Post, enabled: Boolean, loadArtwork: suspend (Post) -> ByteArray?, like: () -> Unit, follow: () -> Unit, comment: (String) -> Unit) {
     var commenting by remember { mutableStateOf(false) }
+    var revealed by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(post.author, fontWeight = FontWeight.Bold)
-            val artwork by produceState<Bitmap?>(null, post.artwork) {
-                value = withContext(Dispatchers.IO) {
-                    try {
-                        loadArtwork(post)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                    } catch (error: java.io.IOException) {
-                        null
+            if (post.nsfw) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("NSFW", color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { revealed = !revealed }) {
+                        Text(if (revealed) "Hide drawing" else "Show drawing")
                     }
                 }
             }
-            val image = artwork
-            if (image != null) {
-                androidx.compose.foundation.Image(image.asImageBitmap(), "Drawing by ${post.author}",
-                    Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)))
-            } else if (post.artwork == null) {
-                Canvas(Modifier.fillMaxWidth().aspectRatio(1.7f).clip(RoundedCornerShape(10.dp)).background(Color(PAPER))) {
-                    val native = drawContext.canvas.nativeCanvas
-                    native.save()
-                    native.translate((size.width - size.height) / 2, 0f)
-                    paintGuide(native, size.height, if (post.id == "demo-flower") "flower" else "citrus", 3, null)
-                    native.restore()
-                }
+            if (!post.nsfw || revealed) {
+                PostPreview(post, loadArtwork)
+                if (post.caption.isNotBlank()) Text(post.caption)
+                post.comments.forEach { Text("You · $it", style = MaterialTheme.typography.bodySmall) }
             }
-            if (post.caption.isNotBlank()) Text(post.caption)
             ActionRow {
                 TextButton(enabled = enabled, onClick = like) { Text("${if (post.liked) "♥" else "♡"} ${post.reactions}") }
-                TextButton(enabled = enabled, onClick = { commenting = true }) { Text("Comment") }
+                TextButton(enabled = enabled && (!post.nsfw || revealed), onClick = { commenting = true }) { Text("Comment") }
                 if (post.author != "You") TextButton(enabled = enabled, onClick = follow) {
                     Text(if (post.following) "Following" else "Follow")
                 }
             }
-            post.comments.forEach { Text("You · $it", style = MaterialTheme.typography.bodySmall) }
         }
     }
     if (commenting) TextDialog("Comment on drawing", "Comment", "Send", dismiss = { commenting = false }) {
@@ -819,12 +818,53 @@ private fun PostCard(post: Post, enabled: Boolean, loadArtwork: suspend (Post) -
 }
 
 @Composable
-private fun TextDialog(title: String, label: String, action: String, allowBlank: Boolean = false,
+private fun PostPreview(post: Post, loadArtwork: suspend (Post) -> ByteArray?) {
+    val artwork by produceState<Bitmap?>(null, post.artwork) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                loadArtwork(post)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            } catch (_: java.io.IOException) {
+                null
+            }
+        }
+    }
+    val image = artwork
+    if (image != null) {
+        androidx.compose.foundation.Image(image.asImageBitmap(), "Drawing by ${post.author}",
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)))
+    } else if (post.artwork == null) {
+        Canvas(Modifier.fillMaxWidth().aspectRatio(1.7f).clip(RoundedCornerShape(10.dp)).background(Color(PAPER))) {
+            val native = drawContext.canvas.nativeCanvas
+            native.save()
+            native.translate((size.width - size.height) / 2, 0f)
+            paintGuide(native, size.height, if (post.id == "demo-flower") "flower" else "citrus", 3, null)
+            native.restore()
+        }
+    }
+}
+
+@Composable
+private fun PostDrawingDialog(dismiss: () -> Unit, submit: (String, Boolean) -> Unit) {
+    var caption by rememberSaveable { mutableStateOf("") }
+    var nsfw by rememberSaveable { mutableStateOf(false) }
+    StudioAlertDialog(onDismissRequest = dismiss, title = { Text("Post your drawing") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(caption, { caption = it.take(280) }, label = { Text("Caption") })
+                FilterChip(selected = nsfw, onClick = { nsfw = !nsfw }, label = { Text("NSFW") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { submit(caption.trim(), nsfw) }) { Text("Post locally") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun TextDialog(title: String, label: String, action: String,
     initial: String = "", dismiss: () -> Unit, submit: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(initial) }
     StudioAlertDialog(onDismissRequest = dismiss, title = { Text(title) },
         text = { OutlinedTextField(text, { text = it.take(280) }, label = { Text(label) }) },
-        confirmButton = { TextButton(enabled = allowBlank || text.isNotBlank(), onClick = { submit(text.trim()) }) { Text(action) } },
+        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { submit(text.trim()) }) { Text(action) } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }
 
