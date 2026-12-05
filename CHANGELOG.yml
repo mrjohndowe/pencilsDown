@@ -1,5 +1,10 @@
 project: pencilsDown
 releases:
+  - version: "0.1.17"
+    changes:
+      - "Added an NSFW tag with hidden previews in Android and the web gallery."
+      - "Added a GitHub Pages gallery with drawing submissions and credited PENUP artist showcases."
+
   - version: "0.1.16"
     changes:
       - "Cached finished ink for smoother drawing and zooming on complex canvases."

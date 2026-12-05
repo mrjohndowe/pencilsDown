@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Browse and submit drawings from the pencilsDown and PENUP communities.">
+  <title>Drawing Gallery · pencilsDown</title>
+  <link rel="stylesheet" href="./gallery.css">
+  <script src="./gallery.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell topbar">
+      <a class="wordmark" href="./" aria-label="pencilsDown gallery home">pencils<span>Down</span></a>
+      <a class="submit" href="https://github.com/mrjohndowe/pencilsDown/issues/new?template=drawing.yml">Submit a drawing <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="intro" aria-labelledby="gallery-title">
+      <h1 id="gallery-title">Drawing<br>gallery<span>.</span></h1>
+      <p>Discover work from fellow artists and put your own drawings up for review.</p>
+    </section>
+    <section class="collection" aria-label="Gallery entries">
+      <div class="filters" role="group" aria-label="Drawing source">
+        <button type="button" data-source="all" aria-pressed="true">All work</button>
+        <button type="button" data-source="pencilsDown" aria-pressed="false">pencilsDown</button>
+        <button type="button" data-source="PENUP" aria-pressed="false">PENUP</button>
+      </div>
+      <p id="gallery-status" role="status">Loading drawings…</p>
+      <div id="gallery" class="gallery"></div>
+      <noscript><p>Enable JavaScript to browse drawings.</p></noscript>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.17
+
+- Added an NSFW tag with hidden previews in Android and the web gallery.
+- Added a GitHub Pages gallery with drawing submissions and credited PENUP artist showcases.
+
 ## 0.1.16
 
 - Cached finished ink for smoother drawing and zooming on complex canvases.
