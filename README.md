@@ -42,7 +42,7 @@ The Compose screens use `social/SocialRepository.kt` for publishing, feed access
 
 ## Public drawing gallery
 
-Enable **Settings → Pages → Deploy from a branch → main → /docs** after merging the gallery and leave repository Issues enabled. The Android Community screen links to the [public gallery](https://mrjohndowe.github.io/pencilsDown/).
+Set **Settings → Pages → Source** to **GitHub Actions** and leave repository Issues enabled. The **Deploy drawing gallery** workflow publishes `docs/` when the gallery or workflow changes on `main`. You can also run it manually on `main` from the Actions tab. The Android Community screen links to the [public gallery](https://mrjohndowe.github.io/pencilsDown/).
 
 To submit from Android, use **Save drawing** to export a PNG, then open the public gallery and choose **Submit a drawing** to attach it. For PENUP, use its Share menu to submit a public artwork link with the artist's handle. Artists can also attach authorized exports. The starter gallery links to official PENUP features and plays three artist showcases through YouTube.
 
