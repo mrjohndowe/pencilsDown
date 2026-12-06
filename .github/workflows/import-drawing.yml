@@ -1,0 +1,72 @@
+name: Import drawing submission
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Open drawing submission issue number
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: read
+  pull-requests: write
+
+concurrency:
+  group: drawing-import-${{ inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out gallery
+        uses: actions/checkout@v6
+
+      - name: Prepare gallery submission pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ inputs.issue }}
+        shell: bash
+        run: |
+          if [[ ! "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Enter a positive issue number."
+            exit 1
+          fi
+
+          branch="gallery/issue-$ISSUE_NUMBER"
+          submission="docs/submissions/issue-$ISSUE_NUMBER"
+          if [[ -f "$submission/drawing.json" ]]; then
+            echo "This submission is already in the gallery."
+            exit 0
+          fi
+          current_pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$branch" --base main \
+            --state open --json url --jq '.[0].url // empty')
+          if [[ -n "$current_pr" ]]; then
+            echo "This submission already has an open pull request at $current_pr"
+            exit 0
+          fi
+
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" > "$RUNNER_TEMP/drawing-issue.json"
+          python .github/scripts/drawing_submission.py import "$RUNNER_TEMP/drawing-issue.json" "$ISSUE_NUMBER"
+
+          existing_branch=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$existing_branch" ]]; then
+            git fetch origin "refs/heads/$branch"
+            git reset --mixed FETCH_HEAD
+          else
+            git switch -c "$branch"
+          fi
+          git add -A -- "$submission"
+          if [[ -n "$(git status --porcelain -- "$submission")" ]]; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Import gallery submission #$ISSUE_NUMBER"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "Add drawing from issue #$ISSUE_NUMBER" --body "Closes #$ISSUE_NUMBER"

@@ -3,6 +3,8 @@ const status = document.querySelector("#gallery-status");
 const filters = [...document.querySelectorAll("[data-source]")];
 const videoId = /^[\w-]{11}$/;
 const imagePath = /^artwork\/[\w-]+\.(?:png|jpe?g|webp)$/i;
+const submissionImage = /^submissions\/issue-\d+\/media-\d+\.(?:png|jpe?g|gif|webp)$/i;
+const submissionVideo = /^submissions\/issue-\d+\/media-\d+\.(?:mp4|mov|webm)$/i;
 let drawings = [];
 
 function element(tag, text, className) {
@@ -23,6 +25,33 @@ function sourceUrl(drawing) {
 }
 
 function addPreview(card, drawing) {
+  if (Array.isArray(drawing.media) && drawing.media.length) {
+    const media = element("div");
+    for (const attachment of drawing.media) {
+      const label = `${drawing.title} by ${drawing.artist}`;
+      if (attachment.kind === "image" && submissionImage.test(attachment.path)) {
+        const image = element("img");
+        image.loading = "lazy";
+        image.decoding = "async";
+        image.alt = label;
+        image.src = attachment.path;
+        media.append(image);
+      } else if (attachment.kind === "video" && submissionVideo.test(attachment.path)) {
+        const video = element("video");
+        video.controls = true;
+        video.playsInline = true;
+        video.preload = "none";
+        video.setAttribute("aria-label", label);
+        video.src = attachment.path;
+        const download = element("a", "Open video");
+        download.href = attachment.path;
+        video.append(download);
+        media.append(video);
+      }
+    }
+    if (media.childElementCount) card.prepend(media);
+    return;
+  }
   const image = element("img");
   image.loading = "lazy";
   image.decoding = "async";
