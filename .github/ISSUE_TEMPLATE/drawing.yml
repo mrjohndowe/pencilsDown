@@ -34,10 +34,10 @@ body:
       label: Public artwork link
       description: For a PENUP recommendation, paste the link from the drawing's Share menu. Include the original link with PENUP image uploads when available.
   - type: upload
-    id: image
+    id: media
     attributes:
-      label: Artwork file
-      description: Use PNG, JPEG, or WebP. Leave blank for a link-only recommendation.
+      label: Artwork files
+      description: Attach PNG, JPEG, GIF, WebP, MP4, MOV, or WebM files. Leave blank for a link-only recommendation.
   - type: textarea
     id: caption
     attributes:

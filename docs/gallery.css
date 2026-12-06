@@ -63,7 +63,7 @@ h1 {
 #gallery-status { color: var(--quiet); }
 .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
 .card { min-width: 0; border: 1px solid var(--line); background: var(--panel); border-radius: .55rem; overflow: hidden; }
-.card img, .card iframe { width: 100%; aspect-ratio: 4/3; object-fit: contain; display: block; background: #101116; border: 0; }
+.card img, .card iframe, .card video { width: 100%; aspect-ratio: 4/3; object-fit: contain; display: block; background: #101116; border: 0; }
 .video-preview { display: block; position: relative; width: 100%; padding: 0; border: 0; background: #101116; color: var(--ink); }
 .video-preview:focus-visible { outline-offset: -4px; }
 .video-preview img { object-fit: cover; }
