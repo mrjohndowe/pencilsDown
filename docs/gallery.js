@@ -43,6 +43,9 @@ function addPreview(card, drawing) {
         video.preload = "none";
         video.setAttribute("aria-label", label);
         video.src = attachment.path;
+        if (attachment.poster === attachment.path.replace(/\.[^.]+$/, "-poster.jpg")) {
+          video.poster = attachment.poster;
+        }
         const download = element("a", "Open video");
         download.href = attachment.path;
         video.append(download);

@@ -2,6 +2,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -150,12 +151,43 @@ def import_issue(issue_path, number):
         shutil.move(directory, destination)
 
 
+def add_video_covers(entry):
+    media = entry.get("media", [])
+    if any(attachment["kind"] == "image" for attachment in media):
+        return
+    for attachment in media:
+        relative_video = Path(attachment["path"])
+        relative_cover = relative_video.with_name(f"{relative_video.stem}-poster.jpg")
+        cover = GALLERY.parent / relative_cover
+        try:
+            result = subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-nostdin", "-y",
+                    "-protocol_whitelist", "file", "-sseof", "-1",
+                    "-i", str(GALLERY.parent / relative_video),
+                    "-map", "0:V:0", "-vf", r"scale=min(720\,iw):-1,reverse",
+                    "-frames:v", "1", "-q:v", "3", "-update", "1", str(cover),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+            if result.returncode == 0 and cover.is_file():
+                attachment["poster"] = relative_cover.as_posix()
+                continue
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        cover.unlink(missing_ok=True)
+        print(f"::warning::Could not create a video cover for {relative_video.name}.")
+
+
 def build_gallery():
     paths = sorted(
         SUBMISSIONS.glob("issue-*/drawing.json"), key=lambda path: int(path.parent.name[6:]), reverse=True
     )
     entries = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     if entries:
+        for entry in entries:
+            add_video_covers(entry)
         existing = json.loads(GALLERY.read_text(encoding="utf-8"))
         write_json(GALLERY, entries + existing)
 
