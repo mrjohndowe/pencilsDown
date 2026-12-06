@@ -1,0 +1,12 @@
+{
+  "title": "STB",
+  "artist": "MrJohnDowe",
+  "source": "pencilsDown",
+  "nsfw": false,
+  "media": [
+    {
+      "kind": "video",
+      "path": "submissions/issue-16/media-1.mp4"
+    }
+  ]
+}
