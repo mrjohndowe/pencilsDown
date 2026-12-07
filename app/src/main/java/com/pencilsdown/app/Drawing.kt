@@ -8,6 +8,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -67,7 +68,8 @@ data class Draft(
     val hasPhoto: Boolean = false,
     val sketch: Boolean = false,
     val sketchWeight: Float = 0f,
-    val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink"))
+    val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
+    val traceLines: Boolean = false
 ) {
     fun visibleInk(active: Stroke? = null): List<Stroke> {
         val grouped = strokes.groupBy { it.layerId }
@@ -204,15 +206,20 @@ private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float
     }
 }
 
-fun paintGuide(canvas: Canvas, size: Float, guide: String, step: Int, photo: Bitmap?, photoAlpha: Int = 255) {
+fun paintGuide(
+    canvas: Canvas, size: Float, guide: String, step: Int, photo: Bitmap?,
+    photoAlpha: Int = 255, traceLines: Bitmap? = null
+) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    if (photo != null) {
-        val scale = minOf(size / photo.width, size / photo.height)
-        val w = photo.width * scale
-        val h = photo.height * scale
-        paint.alpha = photoAlpha
-        canvas.drawBitmap(photo, null, RectF((size-w)/2, (size-h)/2, (size+w)/2, (size+h)/2), paint)
+    fun drawReference(bitmap: Bitmap, alpha: Int) {
+        val scale = minOf(size / bitmap.width, size / bitmap.height)
+        val w = bitmap.width * scale
+        val h = bitmap.height * scale
+        paint.alpha = alpha
+        canvas.drawBitmap(bitmap, null, RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2), paint)
     }
+    if (photo != null) drawReference(photo, photoAlpha)
+    if (traceLines != null) drawReference(traceLines, 255)
     canvas.save()
     canvas.scale(size / 100, size / 100)
     paint.alpha = 255
@@ -311,6 +318,61 @@ internal fun sketchLines(gray: IntArray, width: Int, height: Int): IntArray {
         tones[index] = minOf(outline, detail)
     }
     return tones
+}
+
+internal fun traceLineAlpha(gray: IntArray, width: Int, height: Int): IntArray {
+    val alpha = IntArray(gray.size)
+    if (width < 3 || height < 3) return alpha
+
+    // Smooth out small tone variations before measuring contrast in each direction.
+    val filtered = gray.copyOf()
+    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+        val index = y * width + x
+        filtered[index] = (4 * gray[index] + gray[index - 1] + gray[index + 1] +
+            gray[index - width] + gray[index + width]) / 8
+    }
+
+    val strength = ShortArray(gray.size)
+    val direction = ByteArray(gray.size)
+    var strongest = 0
+    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+        val index = y * width + x
+        val above = index - width
+        val below = index + width
+        val dx = filtered[above + 1] + 2 * filtered[index + 1] + filtered[below + 1] -
+            filtered[above - 1] - 2 * filtered[index - 1] - filtered[below - 1]
+        val dy = filtered[below - 1] + 2 * filtered[below] + filtered[below + 1] -
+            filtered[above - 1] - 2 * filtered[above] - filtered[above + 1]
+        val horizontal = abs(dx)
+        val vertical = abs(dy)
+        val magnitude = horizontal + vertical
+        strength[index] = magnitude.toShort()
+        strongest = maxOf(strongest, magnitude)
+        direction[index] = when {
+            vertical * 5 <= horizontal * 2 -> 0
+            horizontal * 5 <= vertical * 2 -> 1
+            (dx > 0) == (dy > 0) -> 2
+            else -> 3
+        }.toByte()
+    }
+
+    // Keep the strongest pixel across an edge so the trace follows a thin contour.
+    val threshold = (strongest / 6).coerceIn(48, 120)
+    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+        val index = y * width + x
+        val magnitude = strength[index].toInt()
+        if (magnitude < threshold) continue
+        val offset = when (direction[index].toInt()) {
+            0 -> 1
+            1 -> width
+            2 -> width + 1
+            else -> width - 1
+        }
+        if (magnitude > strength[index - offset] && magnitude >= strength[index + offset]) {
+            alpha[index] = (138 + (magnitude - threshold) / 5).coerceAtMost(220)
+        }
+    }
+    return alpha
 }
 
 internal fun thickenSketch(tones: IntArray, width: Int, height: Int, radius: Float): IntArray {

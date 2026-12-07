@@ -48,6 +48,7 @@ class DraftStore(directory: File) {
             hasPhoto = json.optBoolean("photo"),
             sketch = json.optBoolean("sketch"),
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
+            traceLines = json.optBoolean("traceLines"),
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
                     layer.optBoolean("locked", false))
@@ -95,6 +96,7 @@ class DraftStore(directory: File) {
             json.name("photo").value(draft.hasPhoto)
             json.name("sketch").value(draft.sketch)
             json.name("sketchWeight").value(draft.sketchWeight.toDouble())
+            json.name("traceLines").value(draft.traceLines)
             json.endObject()
             json.flush()
             document.finishWrite(output)
@@ -154,15 +156,7 @@ class LocalPhoto(private val context: Context, directory: File) {
 internal class PhotoSketch(bitmap: Bitmap) {
     private val width = bitmap.width
     private val height = bitmap.height
-    private val tones = run {
-        val gray = IntArray(width * height)
-        bitmap.getPixels(gray, 0, width, 0, 0, width, height)
-        for (index in gray.indices) {
-            val color = gray[index]
-            gray[index] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100
-        }
-        sketchLines(gray, width, height)
-    }
+    private val tones = sketchLines(bitmap.grayPixels(), width, height)
 
     fun render(weight: Float): Bitmap {
         val thickness = weight * maxOf(1f, minOf(width, height) / 600f)
@@ -177,6 +171,26 @@ internal class PhotoSketch(bitmap: Bitmap) {
 }
 
 fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
+
+internal fun makeTraceLines(bitmap: Bitmap): Bitmap? {
+    val pixels = traceLineAlpha(bitmap.grayPixels(), bitmap.width, bitmap.height)
+    if (pixels.none { it > 0 }) return null
+    for (index in pixels.indices) {
+        val alpha = pixels[index]
+        if (alpha > 0) pixels[index] = (alpha shl 24) or 0x00436ea8
+    }
+    return Bitmap.createBitmap(pixels, bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+}
+
+private fun Bitmap.grayPixels(): IntArray {
+    val gray = IntArray(width * height)
+    getPixels(gray, 0, width, 0, 0, width, height)
+    for (index in gray.indices) {
+        val color = gray[index]
+        gray[index] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100
+    }
+    return gray
+}
 
 
 data class DraftEntry(val id: String, val edited: Long)

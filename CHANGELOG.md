@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.18
+
+- Added an optional photo trace guide that shows thin blue outlines over the photo or sketch and remembers its visibility per draft.
+
 ## 0.1.17
 
 - Added an NSFW tag with hidden previews in Android and the web gallery.
