@@ -46,7 +46,9 @@ Set **Settings → Pages → Source** to **GitHub Actions** and leave repository
 
 To submit from Android, use **Save drawing** to export a PNG, then open the public gallery and choose **Submit a drawing** to attach it. For PENUP, use its Share menu to submit a public artwork link with the artist's handle. Artists can also attach authorized exports. The starter gallery links to official PENUP features and plays three artist showcases through YouTube.
 
-For issue submissions, enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**. After reviewing a drawing issue, open **Actions → Import drawing submission → Run workflow** on `main` and enter its issue number. The workflow copies the submitted media and opens a gallery pull request. Merge that PR into `main` to close the linked issue and trigger the Pages deployment. If GitHub asks you to approve workflow runs on the PR, approve the checks before merging.
+For issue submissions, enable **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**. The importer picks up drawing submissions when they are opened, edited, or reopened. It also checks for existing open submissions when the importer workflow changes on `main`. To retry a single issue, use **Actions → Import drawing submission → Run workflow** and enter the issue number.
+
+The importer copies the submitted media and opens a gallery pull request for review. Merge that PR into `main` to close the linked issue and deploy the gallery. If GitHub asks you to approve workflow runs on the PR, approve the checks before merging.
 
 Submissions support PNG, JPEG, GIF, WebP, MP4, MOV, and WebM attachments uploaded through the artwork field. H.264 MP4 is recommended for broad browser playback. Each issue has its own directory under `docs/submissions/`. The Pages workflow includes those entries in the deployed gallery.
 
