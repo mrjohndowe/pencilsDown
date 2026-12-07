@@ -1,6 +1,12 @@
 name: Import drawing submission
 
 on:
+  issues:
+    types: [opened, edited, reopened]
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/import-drawing.yml'
   workflow_dispatch:
     inputs:
       issue:
@@ -8,20 +14,57 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
-  issues: read
-  pull-requests: write
-
-concurrency:
-  group: drawing-import-${{ inputs.issue }}
-  cancel-in-progress: false
+permissions: {}
 
 jobs:
+  find-submissions:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issues' ||
+        (github.event.issue.state == 'open' &&
+          startsWith(github.event.issue.title, 'Drawing submission:')))
+    runs-on: ubuntu-latest
+    permissions:
+      issues: read
+    outputs:
+      numbers: ${{ steps.find.outputs.numbers }}
+    steps:
+      - name: Find drawing issues
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            numbers=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq '.[] | select(has("pull_request") | not) | select(.title | startswith("Drawing submission:")) | .number' \
+              | jq -cs '.')
+          else
+            if [[ ! "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Enter a positive issue number."
+              exit 1
+            fi
+            numbers="[$ISSUE_NUMBER]"
+          fi
+          printf 'numbers=%s\n' "$numbers" >> "$GITHUB_OUTPUT"
+
   import:
-    if: github.ref == 'refs/heads/main'
+    needs: find-submissions
+    if: needs.find-submissions.outputs.numbers != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: ${{ fromJSON(needs.find-submissions.outputs.numbers) }}
+    concurrency:
+      group: drawing-import-${{ matrix.issue }}
+      cancel-in-progress: false
     steps:
       - name: Check out gallery
         uses: actions/checkout@v6
@@ -29,14 +72,9 @@ jobs:
       - name: Prepare gallery submission pull request
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE_NUMBER: ${{ inputs.issue }}
+          ISSUE_NUMBER: ${{ matrix.issue }}
         shell: bash
         run: |
-          if [[ ! "$ISSUE_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Enter a positive issue number."
-            exit 1
-          fi
-
           branch="gallery/issue-$ISSUE_NUMBER"
           submission="docs/submissions/issue-$ISSUE_NUMBER"
           if [[ -f "$submission/drawing.json" ]]; then
@@ -68,5 +106,9 @@ jobs:
             git push origin "HEAD:refs/heads/$branch"
           fi
 
-          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
-            --title "Add drawing from issue #$ISSUE_NUMBER" --body "Closes #$ISSUE_NUMBER"
+          if ! gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --title "Add drawing from issue #$ISSUE_NUMBER" --body "Closes #$ISSUE_NUMBER"; then
+            printf 'The media was uploaded. [Open the gallery pull request](https://github.com/%s/compare/main...%s?expand=1) and use `Closes #%s` in its description. Check the job log for the reason GitHub rejected automatic creation.\n' \
+              "$GITHUB_REPOSITORY" "$branch" "$ISSUE_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
