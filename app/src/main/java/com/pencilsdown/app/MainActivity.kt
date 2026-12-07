@@ -122,6 +122,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var draft by remember { mutableStateOf(restored.getOrDefault(Draft())) }
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var sketch by remember { mutableStateOf<Bitmap?>(null) }
+    var traceOverlay by remember(photo) { mutableStateOf<Bitmap?>(null) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val brushSizes = 0.003f..0.065f
     val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
@@ -235,15 +236,43 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         if (restored.isFailure) notify("The saved draft could not be opened.")
         try {
             if (draft.hasPhoto) {
-                photo = withContext(Dispatchers.IO) { photos.restore() }
-                if (draft.sketch) sketch = withContext(Dispatchers.Default) { photo?.let { makeSketch(it, draft.sketchWeight) } }
-                if (photo == null) notify("The saved reference could not be opened.")
+                val reference = withContext(Dispatchers.IO) { photos.restore() }
+                if (draft.hasPhoto && photo == null) {
+                    photo = reference
+                    if (reference == null) notify("The saved reference could not be opened.")
+                    else if (draft.sketch) {
+                        val weight = draft.sketchWeight
+                        val restoredSketch = withContext(Dispatchers.Default) { makeSketch(reference, weight) }
+                        if (photo === reference && draft.sketch && draft.sketchWeight == weight) sketch = restoredSketch
+                    }
+                }
             }
             posts = withContext(Dispatchers.IO) { seed(); community.feed() }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             notify(error.localizedMessage ?: "Could not restore app data.")
+        }
+    }
+    LaunchedEffect(photo, draft.traceLines) {
+        val reference = photo ?: return@LaunchedEffect
+        if (!draft.traceLines || traceOverlay != null) return@LaunchedEffect
+        try {
+            val generated = withContext(Dispatchers.Default) { makeTraceLines(reference) }
+            if (photo !== reference || !draft.traceLines) return@LaunchedEffect
+            if (generated == null) {
+                autosave(draft.copy(traceLines = false))
+                notify("No clear outlines were found in this photo.")
+            } else {
+                traceOverlay = generated
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (photo === reference && draft.traceLines) {
+                autosave(draft.copy(traceLines = false))
+                notify(error.localizedMessage ?: "Could not create trace lines.")
+            }
         }
     }
     LaunchedEffect(playing, lesson, step, tab) {
@@ -255,7 +284,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) operation {
             val imported = withContext(Dispatchers.IO) { photos.import(uri) }
-            if (save(draft.copy(hasPhoto = true, sketch = false, guide = ""))) {
+            if (save(draft.copy(hasPhoto = true, sketch = false, guide = "", traceLines = false))) {
                 photo = imported
                 sketch = null
                 lesson = false
@@ -297,7 +326,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
 
     fun beginGuide(item: Lesson, animate: Boolean) = operation {
-        if (save(draft.copy(guide = item.art, hasPhoto = false, sketch = false))) {
+        if (save(draft.copy(guide = item.art, hasPhoto = false, sketch = false, traceLines = false))) {
             withContext(Dispatchers.IO) { photos.delete() }
             photo = null
             sketch = null
@@ -478,11 +507,13 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     DrawingPad(
                         modifier = Modifier.fillMaxSize(),
                         draft = draft, inkByLayer = inkByLayer, step = if (lesson) step else 3,
-                        photo = if (draft.sketch) sketch else photo, ink = color, brush = sizeSlider.value,
+                        photo = if (draft.sketch) sketch else photo,
+                        traceLines = traceOverlay.takeIf { draft.traceLines }, ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
                         opacity = opacitySlider.value,
-                        busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse, focused = focusCanvas,
+                        busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse,
+                        preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null, focused = focusCanvas,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
                             val leavesMark = !stroke.tool.dragsInk || (stroke.points.size > 1 && stroke.opacity > 0f)
@@ -555,11 +586,19 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                     showSketchWeight = true
                                 }
                             }
+                            val traceAction = when {
+                                draft.traceLines -> "Hide trace lines"
+                                traceOverlay != null -> "Show trace lines"
+                                else -> "Create trace lines"
+                            }
+                            StudioMenuItem(traceAction, close, !busy) {
+                                if (!busy) autosave(draft.copy(traceLines = !draft.traceLines))
+                            }
                         }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
                             StudioMenuItem("Remove guide", close, !busy) {
                                 operation {
-                                    if (save(draft.copy(hasPhoto = false, sketch = false, guide = ""))) {
+                                    if (save(draft.copy(hasPhoto = false, sketch = false, guide = "", traceLines = false))) {
                                         withContext(Dispatchers.IO) { photos.delete() }
                                         photo = null
                                         sketch = null

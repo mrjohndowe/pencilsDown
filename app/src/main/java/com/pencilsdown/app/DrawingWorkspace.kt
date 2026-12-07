@@ -412,9 +412,10 @@ private fun LayerTile(
 @Composable
 internal fun DrawingPad(
     modifier: Modifier,
-    draft: Draft, inkByLayer: Map<String, List<Stroke>>, step: Int, photo: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
+    draft: Draft, inkByLayer: Map<String, List<Stroke>>, step: Int,
+    photo: Bitmap?, traceLines: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
-    recording: Boolean, preparingTimeLapse: Boolean, focused: Boolean,
+    recording: Boolean, preparingTimeLapse: Boolean, preparingTraceLines: Boolean, focused: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val gesture by rememberUpdatedState(onGestureActive)
@@ -542,10 +543,10 @@ internal fun DrawingPad(
                     scaleX = zoom
                     scaleY = zoom
                 }) {
-                    if (photo != null || draft.guide.isNotEmpty()) {
+                    if (photo != null || traceLines != null || draft.guide.isNotEmpty()) {
                         Canvas(Modifier.matchParentSize().graphicsLayer()) {
                             paintGuide(drawContext.canvas.nativeCanvas, size.width, draft.guide, step, photo,
-                                photoAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255)
+                                photoAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255, traceLines = traceLines)
                         }
                     }
                     for (visibleLayer in visibleLayers) {
@@ -606,6 +607,7 @@ internal fun DrawingPad(
             busy -> "Working…"
             preparingTimeLapse -> "Preparing time-lapse"
             recording -> "Recording"
+            preparingTraceLines -> "Preparing trace lines"
             !layer.visible -> "Hidden layer"
             layer.locked -> "Locked layer"
             else -> null

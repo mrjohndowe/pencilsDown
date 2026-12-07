@@ -70,6 +70,31 @@ class DrawingTest {
         assertArrayEquals(IntArray(edge * edge) { 255 }, sketchLines(IntArray(edge * edge) { 40 }, edge, edge))
     }
 
+    @Test fun traceLinesKeepBothStrongAndFaintBoundariesThin() {
+        val width = 24
+        val height = 15
+        for (contrast in listOf(20, 160)) {
+            val gray = IntArray(width * height) { if (it % width < 12) 64 else 64 + contrast }
+            val original = gray.copyOf()
+
+            val trace = traceLineAlpha(gray, width, height)
+
+            val center = height / 2 * width
+            val columns = (0 until width).filter { trace[center + it] > 0 }
+            assertEquals(1, columns.size)
+            assertTrue(columns.single() in 11..12)
+            assertArrayEquals(original, gray)
+        }
+    }
+
+    @Test fun traceLinesLeaveFlatAreasAndSmallToneVariationsTransparent() {
+        val width = 21
+        val height = 17
+        val gray = IntArray(width * height) { 100 + it % 5 }
+
+        assertArrayEquals(IntArray(gray.size), traceLineAlpha(gray, width, height))
+    }
+
     @Test fun sketchThicknessSnapsToQuarterSteps() {
         assertEquals(0.25f, quantizeSketchWeight(0.26f), 0f)
         assertEquals(0.50f, quantizeSketchWeight(0.6f), 0f)
