@@ -45,6 +45,8 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -446,6 +448,17 @@ internal fun DrawingPad(
         zoom = next
     }
 
+    val penTransform = LocalPenTransform.current
+    SideEffect {
+        penTransform?.transform = if (penOnly) { ratio, pivot, delta -> transform(zoom * ratio, pivot, delta) } else null
+    }
+    DisposableEffect(penTransform) {
+        onDispose {
+            penTransform?.bounds = null
+            penTransform?.transform = null
+            penTransform?.reset()
+        }
+    }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val side = (minOf(maxWidth, maxHeight) - 8.dp).coerceAtLeast(0.dp)
         val shape = RoundedCornerShape(5.dp)
@@ -453,6 +466,7 @@ internal fun DrawingPad(
             Box(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
                 .onSizeChanged { edge = it.width }
+                .onGloballyPositioned { penTransform?.bounds = it.boundsInWindow() }
                 .pointerInput(hoverEnabled) {
                     if (!hoverEnabled) return@pointerInput
                     awaitPointerEventScope {

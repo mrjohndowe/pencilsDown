@@ -150,6 +150,56 @@ internal fun SketchThicknessDialog(
     )
 }
 
+@Composable
+internal fun TraceControlsDialog(
+    photo: Bitmap, currentTrace: Bitmap, currentWeight: Float, currentOpacity: Float,
+    apply: (Float, Float, Bitmap) -> Unit, dismiss: () -> Unit
+) {
+    var weight by rememberSaveable { mutableFloatStateOf(currentWeight) }
+    var opacity by rememberSaveable { mutableFloatStateOf(currentOpacity) }
+    var preview by remember { mutableStateOf(SketchThicknessPreview(currentWeight, currentTrace)) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(photo) {
+        var renderer: PhotoTrace? = null
+        snapshotFlow { weight }.collectLatest { requested ->
+            failed = false
+            if (requested == currentWeight) {
+                preview = SketchThicknessPreview(currentWeight, currentTrace)
+            } else {
+                delay(100)
+                try {
+                    val trace = renderer ?: withContext(Dispatchers.Default) { PhotoTrace(photo) }.also { renderer = it }
+                    val bitmap = withContext(Dispatchers.Default) { requireNotNull(trace.render(requested)) }
+                    preview = SketchThicknessPreview(requested, bitmap)
+                } catch (error: CancellationException) { throw error }
+                catch (_: Exception) { failed = true }
+            }
+        }
+    }
+    StudioAlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Trace line controls") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(String.format(Locale.getDefault(), "Thickness %.2f", weight + 1f))
+                Slider(value = weight, onValueChange = { weight = quantizeSketchWeight(it) },
+                    valueRange = 0f..MAX_SKETCH_WEIGHT, steps = 15)
+                Text("Opacity ${(opacity * 100).roundToInt()}%")
+                Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0f..1f)
+                Box(Modifier.fillMaxWidth().height(210.dp).background(Color(PAPER))) {
+                    Image(remember(preview.bitmap) { preview.bitmap.asImageBitmap() }, "Trace preview",
+                        Modifier.fillMaxSize(), contentScale = ContentScale.Fit, alpha = opacity)
+                    if (preview.weight != weight && !failed) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
+                if (failed) Text("Could not update preview.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { TextButton(onClick = { apply(weight, opacity, preview.bitmap) },
+            enabled = preview.weight == weight && !failed) { Text("Apply") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } }
+    )
+}
+
 internal val BrushTool.icon: StudioGlyph
     get() = when (this) {
         BrushTool.Ballpoint -> StudioGlyph.Ballpoint

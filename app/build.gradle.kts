@@ -11,8 +11,19 @@ android {
         applicationId = "com.pencilsdown.app"
         minSdk = 23
         targetSdk = 36
-        versionCode = 20
-        versionName = "0.1.19"
+        versionCode = 21
+        versionName = "0.1.20"
+    }
+    val releaseKeyFile = System.getenv("PENCILSDOWN_KEYSTORE")
+    if (!releaseKeyFile.isNullOrBlank()) {
+        signingConfigs.create("persistentRelease") {
+            storeFile = file(releaseKeyFile)
+            storeType = "PKCS12"
+            storePassword = requireNotNull(System.getenv("PENCILSDOWN_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("PENCILSDOWN_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("PENCILSDOWN_KEY_PASSWORD"))
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("persistentRelease")
     }
     buildFeatures {
         buildConfig = true

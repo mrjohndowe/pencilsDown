@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.20
+
+- Adjust trace line thickness and opacity with a live preview saved per draft.
+- Request Android screen pinning when Pen Mode is enabled and block Back from leaving the studio.
+- Check for signed release updates and verify package, version, checksum and signing certificate before installation.
+
 ## 0.1.19
 
 - Show trace lines on their own while keeping the photo, sketch, and drawing intact.

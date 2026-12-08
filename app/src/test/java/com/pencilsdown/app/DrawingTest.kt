@@ -6,6 +6,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawingTest {
+    @Test fun traceThicknessPreservesOriginalAlpha() {
+        val alpha = intArrayOf(0, 0, 200, 0, 0)
+        assertArrayEquals(alpha, thickenTrace(alpha, 5, 1, 0f))
+        assertArrayEquals(intArrayOf(0, 200, 200, 200, 0), thickenTrace(alpha, 5, 1, 1f))
+        assertArrayEquals(intArrayOf(0, 0, 200, 0, 0), alpha)
+    }
+
+    @Test fun updateVersionsCompareNumerically() {
+        assertTrue(AppUpdates.newer("v0.1.20", "0.1.9"))
+        assertTrue(!AppUpdates.newer("v0.1.19", "0.1.20"))
+        assertTrue(!AppUpdates.newer("not-a-version", "0.1.20"))
+    }
+
     private val first = Stroke(1, 0.01f, listOf(Dot(0f, 0f), Dot(0.5f, 0.5f)))
     private val second = Stroke(2, 0.02f, listOf(Dot(1f, 1f), Dot(0.8f, 0.8f)))
 

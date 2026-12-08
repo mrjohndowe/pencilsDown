@@ -71,7 +71,9 @@ data class Draft(
     val sketch: Boolean = false,
     val sketchWeight: Float = 0f,
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
-    val traceLines: Boolean = false
+    val traceLines: Boolean = false,
+    val traceWeight: Float = 0f,
+    val traceOpacity: Float = 1f
 ) {
     internal val referenceMode: ReferenceMode
         get() = when {
@@ -426,6 +428,13 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
         }
     }
     return alpha
+}
+
+internal fun thickenTrace(alpha: IntArray, width: Int, height: Int, weight: Float): IntArray {
+    if (weight <= 0f) return alpha
+    val inverted = IntArray(alpha.size) { 255 - alpha[it] }
+    val expanded = thickenSketch(inverted, width, height, weight)
+    return IntArray(expanded.size) { 255 - expanded[it] }
 }
 
 internal fun thickenSketch(tones: IntArray, width: Int, height: Int, radius: Float): IntArray {

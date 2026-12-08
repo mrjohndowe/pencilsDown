@@ -9,10 +9,55 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
+import kotlin.math.hypot
 import androidx.compose.ui.window.DialogWindowProvider
 
 internal val LocalPenOnly = staticCompositionLocalOf { false }
+internal val LocalPenTransform = staticCompositionLocalOf<PenCanvasTransform?> { null }
+
+// Route two-finger transforms directly to the canvas, never through clickable controls.
+internal class PenCanvasTransform {
+    var bounds: Rect? = null
+    var transform: ((Float, Offset, Offset) -> Unit)? = null
+    private var previous: Pair<Offset, Float>? = null
+    private var gestureAllowed = false
+
+    fun reset() {
+        previous = null
+        gestureAllowed = false
+    }
+
+    fun onEvent(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.hasPenContact()) {
+            reset()
+            return
+        }
+        val canvas = bounds ?: return
+        val fingers = (0 until event.pointerCount).filter { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
+        if (fingers.size != 2) {
+            reset()
+            return
+        }
+        val a = Offset(event.getX(fingers[0]), event.getY(fingers[0]))
+        val b = Offset(event.getX(fingers[1]), event.getY(fingers[1]))
+        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            gestureAllowed = canvas.contains(a) && canvas.contains(b)
+            previous = null
+        }
+        if (!gestureAllowed) return
+        val center = (a + b) / 2f - canvas.topLeft
+        val distance = hypot(a.x - b.x, a.y - b.y).coerceAtLeast(1f)
+        previous?.let { (oldCenter, oldDistance) ->
+            if (event.actionMasked == MotionEvent.ACTION_MOVE)
+                transform?.invoke(distance / oldDistance, oldCenter, center - oldCenter)
+        }
+        previous = center to distance
+    }
+}
 
 internal enum class ContactKind { Pen, Finger, Other }
 internal data class Contact(val id: Int, val kind: ContactKind)
@@ -84,8 +129,7 @@ internal class PenInputFilter {
 
     fun dispatch(event: MotionEvent, penOnly: Boolean, forward: (MotionEvent) -> Boolean): Boolean {
         if (penOnly && event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            val indices = 0 until event.pointerCount
-            val qualified = event.hasPenContact() || indices.count { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER } >= 2
+            val qualified = event.hasPenContact()
             return !qualified || forward(event)
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -112,7 +156,7 @@ internal class PenInputFilter {
         val contacts = List(event.pointerCount) { index ->
             val kind = when (event.getToolType(index)) {
                 MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> ContactKind.Pen
-                MotionEvent.TOOL_TYPE_FINGER -> ContactKind.Finger
+                MotionEvent.TOOL_TYPE_FINGER -> ContactKind.Other
                 else -> ContactKind.Other
             }
             Contact(event.getPointerId(index), kind)
