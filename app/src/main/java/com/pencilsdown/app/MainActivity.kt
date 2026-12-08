@@ -1,5 +1,6 @@
 package com.pencilsdown.app
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -63,6 +64,7 @@ private val dark = darkColorScheme(
 class MainActivity : ComponentActivity() {
     private var penOnly by mutableStateOf(false)
     private val penInput = PenInputFilter()
+    private val penTransform = PenCanvasTransform()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_PencilsDown)
@@ -73,7 +75,7 @@ class MainActivity : ComponentActivity() {
         val community = LocalSocialRepository(this)
         setContent {
             MaterialTheme(colorScheme = dark) {
-                CompositionLocalProvider(LocalPenOnly provides penOnly) {
+                CompositionLocalProvider(LocalPenOnly provides penOnly, LocalPenTransform provides penTransform) {
                     var selected by rememberSaveable { mutableStateOf(library.selected()) }
                     key(selected) {
                         val folder = remember { library.directory(selected) }
@@ -91,7 +93,18 @@ class MainActivity : ComponentActivity() {
                             Studio(
                                 store, loadedDraft, photos, community, community::installExamples, library, selected,
                                 selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
-                                togglePenOnly = { penOnly = !penOnly }
+                                togglePenOnly = {
+                                    penOnly = !penOnly
+                                    if (penOnly) {
+                                        // Android displays its own screen-pinning confirmation.
+                                        runCatching { startLockTask() }
+                                    } else {
+                                        val manager = getSystemService(ActivityManager::class.java)
+                                        if (manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED) {
+                                            runCatching { stopLockTask() }
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -105,8 +118,10 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
-        penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (penOnly) penTransform.onEvent(event) else penTransform.reset()
+        return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
+    }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
@@ -157,6 +172,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
     var showSketchWeight by rememberSaveable { mutableStateOf(false) }
+    var showTraceControls by rememberSaveable { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var showBrushPicker by rememberSaveable { mutableStateOf(false) }
     var showRgbPicker by rememberSaveable { mutableStateOf(false) }
     var renamingLayer by remember { mutableStateOf<InkLayer?>(null) }
@@ -259,7 +276,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         val reference = photo ?: return@LaunchedEffect
         if (!draft.traceLines || traceOverlay != null) return@LaunchedEffect
         try {
-            val generated = withContext(Dispatchers.Default) { makeTraceLines(reference) }
+            val generated = withContext(Dispatchers.Default) { makeTraceLines(reference, draft.traceWeight) }
             if (photo !== reference || !draft.traceLines) return@LaunchedEffect
             if (generated == null) {
                 autosave(draft.copy(traceLines = false))
@@ -423,11 +440,12 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         autosave(draft.copy(layers = next))
     }
 
-    BackHandler(enabled = tab != 0 || focusCanvas || showLayers) {
+    BackHandler(enabled = penOnly || tab != 0 || focusCanvas || showLayers) {
         when {
             tab != 0 -> tab = 0
             focusCanvas -> focusCanvas = false
-            else -> showLayers = false
+            showLayers -> showLayers = false
+            else -> Unit
         }
     }
 
@@ -466,6 +484,13 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     StudioMenuItem(if (showPenHoverCursor) "Hide pen hover cursor" else "Show pen hover cursor", close) {
                         showPenHoverCursor = !showPenHoverCursor
                         studioSettings.edit().putBoolean(PEN_HOVER_CURSOR_PREF, showPenHoverCursor).apply()
+                    }
+                    StudioMenuItem("Check for updates", close, !busy && !penOnly) {
+                        operation {
+                            val update = withContext(Dispatchers.IO) { AppUpdates.check() }
+                            if (update == null) notify("pencilsDown is up to date.")
+                            else availableUpdate = update
+                        }
                     }
                     StudioMenuItem("New drawing", close, !busy && !recording) {
                         runCatching { selectDraft(null) }.onFailure { notify("Could not create a draft.") }
@@ -513,7 +538,11 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             ReferenceMode.Sketch -> sketch
                             ReferenceMode.Trace -> traceOverlay
                         },
-                        referenceAlpha = if (referenceMode == ReferenceMode.Sketch) SKETCH_GUIDE_ALPHA else 255,
+                        referenceAlpha = when (referenceMode) {
+                            ReferenceMode.Sketch -> SKETCH_GUIDE_ALPHA
+                            ReferenceMode.Trace -> (draft.traceOpacity * 255).toInt()
+                            ReferenceMode.Photo -> 255
+                        },
                         ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
@@ -602,6 +631,11 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             StudioMenuItem(traceAction, close, !busy) {
                                 if (!busy) autosave(draft.copy(traceLines = !draft.traceLines))
                             }
+                            if (draft.traceLines && traceOverlay != null) {
+                                StudioMenuItem("Trace line thickness and opacity", close, !busy) {
+                                    showTraceControls = true
+                                }
+                            }
                         }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
                             StudioMenuItem("Remove guide", close, !busy) {
@@ -667,6 +701,31 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+    val currentTrace = traceOverlay
+    val tracePhoto = photo
+    if (showTraceControls && draft.traceLines && tracePhoto != null && currentTrace != null) {
+        TraceControlsDialog(tracePhoto, currentTrace, draft.traceWeight, draft.traceOpacity,
+            apply = { weight, alpha, bitmap ->
+                traceOverlay = bitmap
+                autosave(draft.copy(traceWeight = weight, traceOpacity = alpha))
+                showTraceControls = false
+            }, dismiss = { showTraceControls = false })
+    }
+    availableUpdate?.let { update ->
+        StudioAlertDialog(
+            onDismissRequest = { availableUpdate = null },
+            title = { Text("Update to ${update.version}?") },
+            text = { Text("Download the signed APK and open the Android installer. Your drafts stay intact when the signing key matches.") },
+            confirmButton = { TextButton(onClick = {
+                availableUpdate = null
+                operation {
+                    val apk = withContext(Dispatchers.IO) { AppUpdates.download(context, update) }
+                    AppUpdates.install(context, apk)
+                }
+            }) { Text("Download and install") } },
+            dismissButton = { TextButton(onClick = { availableUpdate = null }) { Text("Cancel") } }
+        )
     }
     if (showBrushPicker) {
         BrushPicker(tool, select = { selectTool(it); showBrushPicker = false }, dismiss = { showBrushPicker = false })

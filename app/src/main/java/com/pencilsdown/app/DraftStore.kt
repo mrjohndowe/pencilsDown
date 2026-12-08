@@ -49,6 +49,8 @@ class DraftStore(directory: File) {
             sketch = json.optBoolean("sketch"),
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             traceLines = json.optBoolean("traceLines"),
+            traceWeight = quantizeSketchWeight(json.optDouble("traceWeight", 0.0).toFloat()),
+            traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
                     layer.optBoolean("locked", false))
@@ -97,6 +99,8 @@ class DraftStore(directory: File) {
             json.name("sketch").value(draft.sketch)
             json.name("sketchWeight").value(draft.sketchWeight.toDouble())
             json.name("traceLines").value(draft.traceLines)
+            json.name("traceWeight").value(draft.traceWeight.toDouble())
+            json.name("traceOpacity").value(draft.traceOpacity.toDouble())
             json.endObject()
             json.flush()
             document.finishWrite(output)
@@ -172,15 +176,25 @@ internal class PhotoSketch(bitmap: Bitmap) {
 
 fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
 
-internal fun makeTraceLines(bitmap: Bitmap): Bitmap? {
-    val pixels = traceLineAlpha(bitmap.colorPixels(), bitmap.width, bitmap.height)
-    if (pixels.none { it > 0 }) return null
-    for (index in pixels.indices) {
-        val alpha = pixels[index]
-        if (alpha > 0) pixels[index] = (alpha shl 24) or 0x00436ea8
+internal class PhotoTrace(bitmap: Bitmap) {
+    private val width = bitmap.width
+    private val height = bitmap.height
+    private val alpha = traceLineAlpha(bitmap.colorPixels(), width, height)
+
+    fun render(weight: Float): Bitmap? {
+        if (alpha.none { it > 0 }) return null
+        val radius = weight * maxOf(1f, minOf(width, height) / 600f)
+        val lines = thickenTrace(alpha, width, height, radius)
+        val pixels = IntArray(lines.size)
+        for (index in pixels.indices) {
+            val alpha = lines[index]
+            if (alpha > 0) pixels[index] = (alpha shl 24) or 0x00436ea8
+        }
+        return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
     }
-    return Bitmap.createBitmap(pixels, bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
 }
+
+internal fun makeTraceLines(bitmap: Bitmap, weight: Float = 0f): Bitmap? = PhotoTrace(bitmap).render(weight)
 
 private fun Bitmap.colorPixels(): IntArray =
     IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
