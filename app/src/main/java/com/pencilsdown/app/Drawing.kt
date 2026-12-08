@@ -332,27 +332,44 @@ internal fun sketchLines(gray: IntArray, width: Int, height: Int): IntArray {
 internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray {
     fun channel(color: Int, shift: Int): Int = (color ushr shift) and 255
 
-    // Clamp the samples to the photo bounds so contours can reach the border.
+    require(width > 0 && height > 0 && colors.size == width * height)
+    // Smooth at a scale relative to the photo, not a fixed number of pixels.
+    // Two separable box passes approximate a Gaussian and suppress pores,
+    // grain, fine hair, and other small texture before detecting contours.
+    val shortEdge = minOf(width, height)
+    val radius = maxOf(1, shortEdge / 240)
+    val horizontal = IntArray(colors.size)
     val filtered = IntArray(colors.size)
-    for (y in 0 until height) {
-        val row = y * width
-        val above = maxOf(0, y - 1) * width
-        val below = minOf(height - 1, y + 1) * width
-        for (x in 0 until width) {
-            val center = colors[row + x]
-            val left = colors[row + maxOf(0, x - 1)]
-            val right = colors[row + minOf(width - 1, x + 1)]
-            val top = colors[above + x]
-            val bottom = colors[below + x]
-            var blended = 0
-            for (shift in 0..24 step 8) {
-                val tone = (4 * channel(center, shift) + channel(left, shift) + channel(right, shift) +
-                    channel(top, shift) + channel(bottom, shift) + 4) / 8
-                blended = blended or (tone shl shift)
+    fun blur(input: IntArray, output: IntArray, across: Boolean) {
+        val lines = if (across) height else width
+        val length = if (across) width else height
+        val count = radius * 2 + 1
+        val totals = IntArray(4)
+        for (line in 0 until lines) {
+            totals.fill(0)
+            fun index(position: Int): Int =
+                if (across) line * width + position else position * width + line
+            fun add(position: Int, sign: Int) {
+                val color = input[index(position.coerceIn(0, length - 1))]
+                for (channelIndex in 0..3) totals[channelIndex] += sign * channel(color, channelIndex * 8)
             }
-            filtered[row + x] = blended
+            for (position in -radius..radius) add(position, 1)
+            for (position in 0 until length) {
+                var color = 0
+                for (channelIndex in 0..3) {
+                    val tone = (totals[channelIndex] + count / 2) / count
+                    color = color or (tone shl (channelIndex * 8))
+                }
+                output[index(position)] = color
+                add(position - radius, -1)
+                add(position + radius + 1, 1)
+            }
         }
     }
+    blur(colors, horizontal, true)
+    blur(horizontal, filtered, false)
+    blur(filtered, horizontal, true)
+    blur(horizontal, filtered, false)
 
     val strength = ShortArray(colors.size)
     val direction = ByteArray(colors.size)
@@ -394,7 +411,7 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
             }
             val horizontal = abs(dx)
             val vertical = abs(dy)
-            strength[row + x] = magnitude.toShort()
+            strength[row + x] = (magnitude * (radius + 1)).coerceAtMost(32767).toShort()
             direction[row + x] = when {
                 vertical * 5 <= horizontal * 2 -> 0
                 horizontal * 5 <= vertical * 2 -> 1
@@ -407,13 +424,16 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
     fun strengthAt(x: Int, y: Int): Int =
         if (x in 0 until width && y in 0 until height) strength[y * width + x].toInt() else 0
 
-    // A fixed noise floor keeps faint details near much stronger edges.
-    val threshold = 18
-    val alpha = IntArray(colors.size)
+    // Keep thin contrast ridges, then retain only strong, extended contours.
+    // Hysteresis allows a weaker segment to continue a strong feature without
+    // bringing back disconnected low-contrast background edges.
+    val weakThreshold = 80
+    val strongThreshold = 145
+    val candidates = ByteArray(colors.size)
     for (y in 0 until height) for (x in 0 until width) {
         val index = y * width + x
         val magnitude = strength[index].toInt()
-        if (magnitude < threshold) continue
+        if (magnitude < weakThreshold) continue
         val axis = direction[index].toInt()
         val stepX = when (axis) {
             1 -> 0
@@ -421,10 +441,47 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
             else -> 1
         }
         val stepY = if (axis == 0) 0 else 1
-        // Keep one pixel across each ridge of contrast.
         if (magnitude > strengthAt(x - stepX, y - stepY) &&
             magnitude >= strengthAt(x + stepX, y + stepY)) {
-            alpha[index] = (150 + (magnitude - threshold) / 5).coerceAtMost(225)
+            candidates[index] = if (magnitude >= strongThreshold) 2 else 1
+        }
+    }
+
+    val minimumLength = maxOf(5, shortEdge / 16)
+    val minimumSpan = maxOf(3, shortEdge / 28)
+    val queue = IntArray(colors.size)
+    val alpha = IntArray(colors.size)
+    for (start in candidates.indices) {
+        if (candidates[start].toInt() != 2) continue
+        var head = 0
+        var tail = 1
+        queue[0] = start
+        candidates[start] = 0
+        var left = start % width
+        var right = left
+        var top = start / width
+        var bottom = top
+        while (head < tail) {
+            val index = queue[head++]
+            val x = index % width
+            val y = index / width
+            left = minOf(left, x)
+            right = maxOf(right, x)
+            top = minOf(top, y)
+            bottom = maxOf(bottom, y)
+            for (ny in maxOf(0, y - 1)..minOf(height - 1, y + 1)) {
+                for (nx in maxOf(0, x - 1)..minOf(width - 1, x + 1)) {
+                    val neighbor = ny * width + nx
+                    if (candidates[neighbor].toInt() == 0) continue
+                    candidates[neighbor] = 0
+                    queue[tail++] = neighbor
+                }
+            }
+        }
+        if (tail < minimumLength || maxOf(right - left + 1, bottom - top + 1) < minimumSpan) continue
+        for (i in 0 until tail) {
+            val index = queue[i]
+            alpha[index] = (150 + (strength[index].toInt() - weakThreshold) / 5).coerceAtMost(225)
         }
     }
     return alpha
