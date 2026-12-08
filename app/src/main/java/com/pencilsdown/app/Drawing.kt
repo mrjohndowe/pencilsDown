@@ -62,6 +62,8 @@ data class Stroke(
     val renderVersion: Int = CURRENT_BRUSH_RENDERING
 )
 data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
+internal enum class ReferenceMode { Photo, Sketch, Trace }
+
 data class Draft(
     val strokes: List<Stroke> = emptyList(),
     val guide: String = "",
@@ -71,6 +73,13 @@ data class Draft(
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
     val traceLines: Boolean = false
 ) {
+    internal val referenceMode: ReferenceMode
+        get() = when {
+            traceLines -> ReferenceMode.Trace
+            sketch -> ReferenceMode.Sketch
+            else -> ReferenceMode.Photo
+        }
+
     fun visibleInk(active: Stroke? = null): List<Stroke> {
         val grouped = strokes.groupBy { it.layerId }
         return buildList {
@@ -207,19 +216,17 @@ private fun paintSpray(canvas: Canvas, stroke: Stroke, size: Float, width: Float
 }
 
 fun paintGuide(
-    canvas: Canvas, size: Float, guide: String, step: Int, photo: Bitmap?,
-    photoAlpha: Int = 255, traceLines: Bitmap? = null
+    canvas: Canvas, size: Float, guide: String, step: Int, reference: Bitmap?, referenceAlpha: Int = 255
 ) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    fun drawReference(bitmap: Bitmap, alpha: Int) {
-        val scale = minOf(size / bitmap.width, size / bitmap.height)
-        val w = bitmap.width * scale
-        val h = bitmap.height * scale
-        paint.alpha = alpha
-        canvas.drawBitmap(bitmap, null, RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2), paint)
+    if (reference != null) {
+        val scale = minOf(size / reference.width, size / reference.height)
+        val w = reference.width * scale
+        val h = reference.height * scale
+        paint.alpha = referenceAlpha
+        canvas.drawBitmap(reference, null, RectF((size - w) / 2, (size - h) / 2, (size + w) / 2, (size + h) / 2), paint)
     }
-    if (photo != null) drawReference(photo, photoAlpha)
-    if (traceLines != null) drawReference(traceLines, 255)
+    if (guide.isEmpty()) return
     canvas.save()
     canvas.scale(size / 100, size / 100)
     paint.alpha = 255
@@ -320,56 +327,102 @@ internal fun sketchLines(gray: IntArray, width: Int, height: Int): IntArray {
     return tones
 }
 
-internal fun traceLineAlpha(gray: IntArray, width: Int, height: Int): IntArray {
-    val alpha = IntArray(gray.size)
-    if (width < 3 || height < 3) return alpha
+internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray {
+    fun channel(color: Int, shift: Int): Int = (color ushr shift) and 255
 
-    // Smooth out small tone variations before measuring contrast in each direction.
-    val filtered = gray.copyOf()
-    for (y in 1 until height - 1) for (x in 1 until width - 1) {
-        val index = y * width + x
-        filtered[index] = (4 * gray[index] + gray[index - 1] + gray[index + 1] +
-            gray[index - width] + gray[index + width]) / 8
+    // Clamp the samples to the photo bounds so contours can reach the border.
+    val filtered = IntArray(colors.size)
+    for (y in 0 until height) {
+        val row = y * width
+        val above = maxOf(0, y - 1) * width
+        val below = minOf(height - 1, y + 1) * width
+        for (x in 0 until width) {
+            val center = colors[row + x]
+            val left = colors[row + maxOf(0, x - 1)]
+            val right = colors[row + minOf(width - 1, x + 1)]
+            val top = colors[above + x]
+            val bottom = colors[below + x]
+            var blended = 0
+            for (shift in 0..24 step 8) {
+                val tone = (4 * channel(center, shift) + channel(left, shift) + channel(right, shift) +
+                    channel(top, shift) + channel(bottom, shift) + 4) / 8
+                blended = blended or (tone shl shift)
+            }
+            filtered[row + x] = blended
+        }
     }
 
-    val strength = ShortArray(gray.size)
-    val direction = ByteArray(gray.size)
-    var strongest = 0
-    for (y in 1 until height - 1) for (x in 1 until width - 1) {
-        val index = y * width + x
-        val above = index - width
-        val below = index + width
-        val dx = filtered[above + 1] + 2 * filtered[index + 1] + filtered[below + 1] -
-            filtered[above - 1] - 2 * filtered[index - 1] - filtered[below - 1]
-        val dy = filtered[below - 1] + 2 * filtered[below] + filtered[below + 1] -
-            filtered[above - 1] - 2 * filtered[above] - filtered[above + 1]
-        val horizontal = abs(dx)
-        val vertical = abs(dy)
-        val magnitude = horizontal + vertical
-        strength[index] = magnitude.toShort()
-        strongest = maxOf(strongest, magnitude)
-        direction[index] = when {
-            vertical * 5 <= horizontal * 2 -> 0
-            horizontal * 5 <= vertical * 2 -> 1
-            (dx > 0) == (dy > 0) -> 2
-            else -> 3
-        }.toByte()
+    val strength = ShortArray(colors.size)
+    val direction = ByteArray(colors.size)
+    for (y in 0 until height) {
+        val row = y * width
+        val above = maxOf(0, y - 1) * width
+        val below = minOf(height - 1, y + 1) * width
+        for (x in 0 until width) {
+            val left = maxOf(0, x - 1)
+            val right = minOf(width - 1, x + 1)
+            val topLeft = filtered[above + left]
+            val top = filtered[above + x]
+            val topRight = filtered[above + right]
+            val middleLeft = filtered[row + left]
+            val middleRight = filtered[row + right]
+            val bottomLeft = filtered[below + left]
+            val bottom = filtered[below + x]
+            val bottomRight = filtered[below + right]
+
+            // Find the strongest color or transparency boundary at this pixel.
+            var dx = 0
+            var dy = 0
+            var magnitude = 0
+            for (shift in 0..24 step 8) {
+                val leftTop = channel(topLeft, shift)
+                val rightTop = channel(topRight, shift)
+                val leftBottom = channel(bottomLeft, shift)
+                val rightBottom = channel(bottomRight, shift)
+                val horizontal = rightTop + 2 * channel(middleRight, shift) + rightBottom -
+                    leftTop - 2 * channel(middleLeft, shift) - leftBottom
+                val vertical = leftBottom + 2 * channel(bottom, shift) + rightBottom -
+                    leftTop - 2 * channel(top, shift) - rightTop
+                val contrast = abs(horizontal) + abs(vertical)
+                if (contrast > magnitude) {
+                    dx = horizontal
+                    dy = vertical
+                    magnitude = contrast
+                }
+            }
+            val horizontal = abs(dx)
+            val vertical = abs(dy)
+            strength[row + x] = magnitude.toShort()
+            direction[row + x] = when {
+                vertical * 5 <= horizontal * 2 -> 0
+                horizontal * 5 <= vertical * 2 -> 1
+                (dx > 0) == (dy > 0) -> 2
+                else -> 3
+            }.toByte()
+        }
     }
 
-    // Keep the strongest pixel across an edge so the trace follows a thin contour.
-    val threshold = (strongest / 6).coerceIn(48, 120)
-    for (y in 1 until height - 1) for (x in 1 until width - 1) {
+    fun strengthAt(x: Int, y: Int): Int =
+        if (x in 0 until width && y in 0 until height) strength[y * width + x].toInt() else 0
+
+    // A fixed noise floor keeps faint details near much stronger edges.
+    val threshold = 18
+    val alpha = IntArray(colors.size)
+    for (y in 0 until height) for (x in 0 until width) {
         val index = y * width + x
         val magnitude = strength[index].toInt()
         if (magnitude < threshold) continue
-        val offset = when (direction[index].toInt()) {
-            0 -> 1
-            1 -> width
-            2 -> width + 1
-            else -> width - 1
+        val axis = direction[index].toInt()
+        val stepX = when (axis) {
+            1 -> 0
+            3 -> -1
+            else -> 1
         }
-        if (magnitude > strength[index - offset] && magnitude >= strength[index + offset]) {
-            alpha[index] = (138 + (magnitude - threshold) / 5).coerceAtMost(220)
+        val stepY = if (axis == 0) 0 else 1
+        // Keep one pixel across each ridge of contrast.
+        if (magnitude > strengthAt(x - stepX, y - stepY) &&
+            magnitude >= strengthAt(x + stepX, y + stepY)) {
+            alpha[index] = (150 + (magnitude - threshold) / 5).coerceAtMost(225)
         }
     }
     return alpha

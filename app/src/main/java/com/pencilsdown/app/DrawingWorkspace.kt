@@ -413,7 +413,7 @@ private fun LayerTile(
 internal fun DrawingPad(
     modifier: Modifier,
     draft: Draft, inkByLayer: Map<String, List<Stroke>>, step: Int,
-    photo: Bitmap?, traceLines: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
+    reference: Bitmap?, referenceAlpha: Int, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, preparingTraceLines: Boolean, focused: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
@@ -423,6 +423,7 @@ internal fun DrawingPad(
     val liveStroke = remember { mutableStateOf<Stroke?>(null, referentialEqualityPolicy()) }
     val hoverEnabled = penOnly && enabled && showPenHoverCursor
     val penHover = remember(hoverEnabled) { mutableStateOf(Offset.Unspecified) }
+    val guide = if (draft.referenceMode == ReferenceMode.Trace) "" else draft.guide
     val visibleLayers = remember(draft.layers) { draft.layers.filter { it.visible } }
     val rasterEdgeLimit = remember(visibleLayers, inkByLayer) {
         val inkLayers = visibleLayers.count { it.id in inkByLayer }.coerceAtLeast(1)
@@ -543,10 +544,9 @@ internal fun DrawingPad(
                     scaleX = zoom
                     scaleY = zoom
                 }) {
-                    if (photo != null || traceLines != null || draft.guide.isNotEmpty()) {
+                    if (reference != null || guide.isNotEmpty()) {
                         Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                            paintGuide(drawContext.canvas.nativeCanvas, size.width, draft.guide, step, photo,
-                                photoAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255, traceLines = traceLines)
+                            paintGuide(drawContext.canvas.nativeCanvas, size.width, guide, step, reference, referenceAlpha)
                         }
                     }
                     for (visibleLayer in visibleLayers) {

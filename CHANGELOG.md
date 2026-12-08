@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.19
+
+- Show trace lines on their own while keeping the photo, sketch, and drawing intact.
+- Pick up faint details and color boundaries throughout the image, including along the edges.
+
 ## 0.1.18
 
 - Added an optional photo trace guide that shows thin blue outlines over the photo or sketch and remembers its visibility per draft.

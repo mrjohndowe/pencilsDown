@@ -123,6 +123,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var sketch by remember { mutableStateOf<Bitmap?>(null) }
     var traceOverlay by remember(photo) { mutableStateOf<Bitmap?>(null) }
+    val referenceMode = draft.referenceMode
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val brushSizes = 0.003f..0.065f
     val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
@@ -507,8 +508,13 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     DrawingPad(
                         modifier = Modifier.fillMaxSize(),
                         draft = draft, inkByLayer = inkByLayer, step = if (lesson) step else 3,
-                        photo = if (draft.sketch) sketch else photo,
-                        traceLines = traceOverlay.takeIf { draft.traceLines }, ink = color, brush = sizeSlider.value,
+                        reference = when (referenceMode) {
+                            ReferenceMode.Photo -> photo
+                            ReferenceMode.Sketch -> sketch
+                            ReferenceMode.Trace -> traceOverlay
+                        },
+                        referenceAlpha = if (referenceMode == ReferenceMode.Sketch) SKETCH_GUIDE_ALPHA else 255,
+                        ink = color, brush = sizeSlider.value,
                         enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
                         opacity = opacitySlider.value,
@@ -578,12 +584,14 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (photo != null) {
-                            StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
-                                if (draft.sketch) autosave(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
-                            }
-                            if (draft.sketch) {
-                                StudioMenuItem("Sketch line thickness", close, !busy && sketch != null) {
-                                    showSketchWeight = true
+                            if (referenceMode != ReferenceMode.Trace) {
+                                StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
+                                    if (draft.sketch) autosave(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
+                                }
+                                if (draft.sketch) {
+                                    StudioMenuItem("Sketch line thickness", close, !busy && sketch != null) {
+                                        showSketchWeight = true
+                                    }
                                 }
                             }
                             val traceAction = when {
@@ -710,7 +718,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     val sketchPhoto = photo
     val currentSketch = sketch
-    if (showSketchWeight && draft.sketch && sketchPhoto != null && currentSketch != null) {
+    if (showSketchWeight && referenceMode == ReferenceMode.Sketch && sketchPhoto != null && currentSketch != null) {
         SketchThicknessDialog(
             photo = sketchPhoto,
             currentSketch = currentSketch,
