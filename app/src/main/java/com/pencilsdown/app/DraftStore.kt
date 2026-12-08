@@ -173,7 +173,7 @@ internal class PhotoSketch(bitmap: Bitmap) {
 fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
 
 internal fun makeTraceLines(bitmap: Bitmap): Bitmap? {
-    val pixels = traceLineAlpha(bitmap.grayPixels(), bitmap.width, bitmap.height)
+    val pixels = traceLineAlpha(bitmap.colorPixels(), bitmap.width, bitmap.height)
     if (pixels.none { it > 0 }) return null
     for (index in pixels.indices) {
         val alpha = pixels[index]
@@ -182,9 +182,11 @@ internal fun makeTraceLines(bitmap: Bitmap): Bitmap? {
     return Bitmap.createBitmap(pixels, bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
 }
 
+private fun Bitmap.colorPixels(): IntArray =
+    IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
+
 private fun Bitmap.grayPixels(): IntArray {
-    val gray = IntArray(width * height)
-    getPixels(gray, 0, width, 0, 0, width, height)
+    val gray = colorPixels()
     for (index in gray.indices) {
         val color = gray[index]
         gray[index] = (Color.red(color) * 30 + Color.green(color) * 59 + Color.blue(color) * 11) / 100

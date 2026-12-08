@@ -71,29 +71,68 @@ class DrawingTest {
     }
 
     @Test fun traceLinesKeepBothStrongAndFaintBoundariesThin() {
-        val width = 24
+        val width = 36
         val height = 15
-        for (contrast in listOf(20, 160)) {
-            val gray = IntArray(width * height) { if (it % width < 12) 64 else 64 + contrast }
-            val original = gray.copyOf()
+        val colors = IntArray(width * height) { index ->
+            grayPixel(when (index % width) {
+                in 0..11 -> 24
+                in 12..23 -> 214
+                else -> 222
+            })
+        }
+        val original = colors.copyOf()
 
-            val trace = traceLineAlpha(gray, width, height)
+        val trace = traceLineAlpha(colors, width, height)
 
-            val center = height / 2 * width
-            val columns = (0 until width).filter { trace[center + it] > 0 }
-            assertEquals(1, columns.size)
-            assertTrue(columns.single() in 11..12)
-            assertArrayEquals(original, gray)
+        for (row in 0 until height) {
+            val columns = (0 until width).filter { trace[row * width + it] > 0 }
+            assertEquals(2, columns.size)
+            assertTrue(columns[0] in 11..12)
+            assertTrue(columns[1] in 23..24)
+        }
+        assertArrayEquals(original, colors)
+    }
+
+    @Test fun traceLinesFindColorBoundariesAtTheSameBrightness() {
+        val width = 21
+        val height = 16
+        val colors = IntArray(width * height) { index ->
+            // Both colors convert to 61 with the sketch's grayscale weights.
+            if (index / width < 8) 0xffcc0000.toInt() else 0xff006800.toInt()
+        }
+
+        val trace = traceLineAlpha(colors, width, height)
+
+        for (column in 0 until width) {
+            val rows = (0 until height).filter { trace[it * width + column] > 0 }
+            assertEquals(1, rows.size)
+            assertTrue(rows.single() in 7..8)
         }
     }
 
     @Test fun traceLinesLeaveFlatAreasAndSmallToneVariationsTransparent() {
         val width = 21
         val height = 17
-        val gray = IntArray(width * height) { 100 + it % 5 }
+        val colors = IntArray(width * height) { grayPixel(100 + it % 5) }
 
-        assertArrayEquals(IntArray(gray.size), traceLineAlpha(gray, width, height))
+        assertArrayEquals(IntArray(colors.size), traceLineAlpha(colors, width, height))
     }
+
+    @Test fun hidingTraceLinesRestoresThePreviousReference() {
+        val photo = Draft(hasPhoto = true)
+        val sketch = photo.copy(sketch = true, sketchWeight = 1.75f)
+
+        assertEquals(ReferenceMode.Photo, photo.referenceMode)
+        assertEquals(ReferenceMode.Sketch, sketch.referenceMode)
+        for (draft in listOf(photo, sketch)) {
+            val trace = draft.copy(traceLines = true)
+            assertEquals(ReferenceMode.Trace, trace.referenceMode)
+            assertEquals(draft, trace.copy(traceLines = false))
+        }
+    }
+
+    private fun grayPixel(tone: Int): Int =
+        0xff000000.toInt() or (tone shl 16) or (tone shl 8) or tone
 
     @Test fun sketchThicknessSnapsToQuarterSteps() {
         assertEquals(0.25f, quantizeSketchWeight(0.26f), 0f)
