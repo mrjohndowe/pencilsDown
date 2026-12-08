@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.21
+
+- Simplify photo trace lines to prominent outlines and major interior features, filtering fine texture and isolated marks.
+
 ## 0.1.20
 
 - Adjust trace line thickness and opacity with a live preview saved per draft.

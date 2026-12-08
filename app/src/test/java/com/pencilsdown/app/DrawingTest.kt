@@ -83,7 +83,7 @@ class DrawingTest {
         assertArrayEquals(IntArray(edge * edge) { 255 }, sketchLines(IntArray(edge * edge) { 40 }, edge, edge))
     }
 
-    @Test fun traceLinesKeepBothStrongAndFaintBoundariesThin() {
+    @Test fun traceLinesKeepStrongBoundariesAndOmitFaintOnes() {
         val width = 36
         val height = 15
         val colors = IntArray(width * height) { index ->
@@ -99,9 +99,8 @@ class DrawingTest {
 
         for (row in 0 until height) {
             val columns = (0 until width).filter { trace[row * width + it] > 0 }
-            assertEquals(2, columns.size)
-            assertTrue(columns[0] in 11..12)
-            assertTrue(columns[1] in 23..24)
+            assertEquals(1, columns.size)
+            assertTrue(columns.single() in 11..12)
         }
         assertArrayEquals(original, colors)
     }
@@ -129,6 +128,42 @@ class DrawingTest {
         val colors = IntArray(width * height) { grayPixel(100 + it % 5) }
 
         assertArrayEquals(IntArray(colors.size), traceLineAlpha(colors, width, height))
+    }
+
+    @Test fun mainFeatureTraceIgnoresTinyHighContrastMarksAndFineTexture() {
+        val width = 240
+        val height = 240
+        val colors = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            val base = if (x in 65..174 && y in 65..174) 45 else 205
+            val texture = if ((x + y) % 2 == 0) 12 else -12
+            grayPixel(if (x in 20..21 && y in 20..21) 0 else base + texture)
+        }
+        val trace = traceLineAlpha(colors, width, height)
+        assertTrue((65..175).any { x -> trace[65 * width + x] > 0 })
+        assertTrue(trace.count { it > 0 } in 300..650)
+        assertTrue((12..30).all { y -> (12..30).all { x -> trace[y * width + x] == 0 } })
+        assertTrue((85..150).all { y -> (85..150).all { x -> trace[y * width + x] == 0 } })
+    }
+
+    @Test fun mainFeatureTraceKeepsSeparateProminentInteriorFeatures() {
+        val width = 240
+        val height = 160
+        val colors = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            grayPixel(when {
+                x in 70..98 && y in 45..54 -> 50
+                x in 142..170 && y in 45..54 -> 50
+                x in 100..145 && y in 100..106 -> 80
+                else -> 190
+            })
+        }
+        val trace = traceLineAlpha(colors, width, height)
+        for ((left, right, top) in listOf(Triple(70, 98, 45), Triple(142, 170, 45), Triple(100, 145, 100))) {
+            assertTrue((top - 2..top + 2).any { y -> (left..right).count { x -> trace[y * width + x] > 0 } >= 15 })
+        }
     }
 
     @Test fun hidingTraceLinesRestoresThePreviousReference() {

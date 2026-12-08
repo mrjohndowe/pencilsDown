@@ -1,5 +1,9 @@
 project: pencilsDown
 releases:
+  - version: "0.1.21"
+    changes:
+      - "Simplify photo trace lines to prominent outlines and major interior features, filtering fine texture and isolated marks."
+
   - version: "0.1.20"
     changes:
       - "Adjust trace line thickness and opacity with a live preview saved per draft."
