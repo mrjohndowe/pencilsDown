@@ -445,7 +445,17 @@ private val traceCos = FloatArray(TRACE_DIRECTIONS) { cos(it * 2.0 * Math.PI / T
 private val traceSin = FloatArray(TRACE_DIRECTIONS) { sin(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
 
 internal const val DEFAULT_TRACE_DETAIL = 0.25f
+internal const val TRACE_DETAIL_STORAGE_VERSION = 2
 internal const val MAX_TRACE_DETAIL_LEVEL = 1.75f
+
+/**
+ * Drafts saved before the detail scale changed stored 1.0 for the original
+ * full trace. On the new scale that is the starting 25%, so migrate it once.
+ */
+internal fun traceDetailFromStorage(detail: Float, version: Int): Float {
+    val safe = if (detail.isFinite()) detail.coerceIn(0f, 1f) else DEFAULT_TRACE_DETAIL
+    return if (version < TRACE_DETAIL_STORAGE_VERSION && safe >= 1f) DEFAULT_TRACE_DETAIL else safe
+}
 
 /**
  * Slider 25% keeps the original full trace. Lower values drop more detail;

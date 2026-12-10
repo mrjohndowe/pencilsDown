@@ -50,8 +50,10 @@ class DraftStore(directory: File) {
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             traceLines = json.optBoolean("traceLines"),
             traceWeight = quantizeSketchWeight(json.optDouble("traceWeight", 0.0).toFloat()),
-            traceDetail = json.optDouble("traceDetail", DEFAULT_TRACE_DETAIL.toDouble()).toFloat()
-                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else DEFAULT_TRACE_DETAIL },
+            traceDetail = traceDetailFromStorage(
+                json.optDouble("traceDetail", DEFAULT_TRACE_DETAIL.toDouble()).toFloat(),
+                json.optInt("traceDetailVersion", 0)
+            ),
             traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
@@ -103,6 +105,7 @@ class DraftStore(directory: File) {
             json.name("traceLines").value(draft.traceLines)
             json.name("traceWeight").value(draft.traceWeight.toDouble())
             json.name("traceDetail").value(draft.traceDetail.toDouble())
+            json.name("traceDetailVersion").value(TRACE_DETAIL_STORAGE_VERSION.toLong())
             json.name("traceOpacity").value(draft.traceOpacity.toDouble())
             json.endObject()
             json.flush()
