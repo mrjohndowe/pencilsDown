@@ -1,5 +1,9 @@
 project: pencilsDown
 releases:
+  - version: "0.1.32"
+    changes:
+      - "Each brush and tool now remembers its own size and opacity, restored when you switch back and across sessions."
+
   - version: "0.1.31"
     changes:
       - "Brushes and tools now open in category sub-menus, with the current brush highlighted."

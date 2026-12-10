@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.32
+
+- Each brush and tool now remembers its own size and opacity, restored when you switch back and across sessions.
+
 ## 0.1.31
 
 - Brushes and tools now open in category sub-menus, with the current brush highlighted.
