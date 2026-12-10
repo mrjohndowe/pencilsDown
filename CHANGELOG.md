@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.27
+
+- Photo trace lines now start at 25% detail, and the Detail slider adds finer lines in 5% steps up to 100%.
+
 ## 0.1.26
 
 - The pen hover cursor now follows each brush's nib shape and true mark size, scaling with zoom.

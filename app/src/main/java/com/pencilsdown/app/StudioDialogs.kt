@@ -187,7 +187,7 @@ internal fun TraceControlsDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Detail ${(detail * 100).roundToInt()}%")
                 Slider(value = detail, onValueChange = { detail = it },
-                    valueRange = 0f..1f, steps = 9,
+                    valueRange = 0f..1f, steps = 19,
                     modifier = Modifier.semantics { contentDescription = "Trace line detail" })
                 Text("Opacity ${(opacity * 100).roundToInt()}%")
                 Slider(value = opacity, onValueChange = { opacity = it },

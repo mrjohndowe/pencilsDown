@@ -50,8 +50,8 @@ class DraftStore(directory: File) {
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             traceLines = json.optBoolean("traceLines"),
             traceWeight = quantizeSketchWeight(json.optDouble("traceWeight", 0.0).toFloat()),
-            traceDetail = json.optDouble("traceDetail", 1.0).toFloat()
-                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
+            traceDetail = json.optDouble("traceDetail", 0.25).toFloat()
+                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.25f },
             traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
