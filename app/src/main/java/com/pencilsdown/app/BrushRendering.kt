@@ -255,6 +255,16 @@ private fun mixInk(from: Int, to: Int, amount: Float): Int {
 }
 
 internal fun paintSpecialBrush(canvas: Canvas, stroke: Stroke, size: Float, width: Float): Boolean {
+    val style = stroke.tool.style
+    if (style is NibStyle) {
+        paintNib(canvas, stroke, size, width, style.angle, style.thickness, style.alpha, style.round)
+        return true
+    }
+    if (style is GrainStyle) {
+        if (style.crayon) paintCrayon(canvas, stroke, size, width, soft = style.soft)
+        else paintGrain(canvas, stroke, size, width, soft = style.soft)
+        return true
+    }
     when (stroke.tool) {
         BrushTool.Fountain -> paintNib(canvas, stroke, size, width, angle = -42f, thickness = 0.24f,
             alpha = 245, round = true)
@@ -333,6 +343,31 @@ private fun paintGrain(canvas: Canvas, stroke: Stroke, size: Float, width: Float
                 val grain = maxOf(0.32f, width * (0.045f + 0.085f * random.nextFloat()))
                 canvas.drawCircle(x + offsetX * radius, y + offsetY * radius, grain, paint)
             }
+        }
+    }
+}
+
+private fun paintCrayon(canvas: Canvas, stroke: Stroke, size: Float, width: Float, soft: Boolean) {
+    val start = stroke.points.first()
+    val random = Random(start.x.toBits() xor start.y.toBits() xor if (soft) 0x5a17 else 0x2c9b)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = stroke.color
+        strokeCap = Paint.Cap.ROUND
+    }
+    val spacing = maxOf(0.6f, width * if (soft) 0.085f else 0.07f)
+    val opacity = stroke.opacity.coerceIn(0f, 1f)
+    sampleStroke(stroke.points, size, spacing) { x, y, pressure ->
+        val radius = width * (0.3f + 0.2f * pressure)
+        repeat(if (soft) 11 else 9) {
+            val offsetX = random.nextFloat() * 2f - 1f
+            val offsetY = random.nextFloat() * 2f - 1f
+            val distance = sqrt(offsetX * offsetX + offsetY * offsetY)
+            if (distance > 1f) return@repeat
+            val edge = 1f - 0.55f * distance
+            paint.alpha = (opacity * edge * (0.45f + 0.55f * random.nextFloat()) *
+                if (soft) 78 else 102).roundToInt()
+            val grain = width * (0.09f + 0.1f * random.nextFloat())
+            canvas.drawCircle(x + offsetX * radius, y + offsetY * radius, grain, paint)
         }
     }
 }

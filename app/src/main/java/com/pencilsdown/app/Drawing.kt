@@ -35,23 +35,113 @@ internal const val SKETCH_GUIDE_ALPHA = 150
 const val LEGACY_BRUSH_RENDERING = 1
 const val CURRENT_BRUSH_RENDERING = 2
 
+enum class BrushCategory(val label: String) {
+    Pencils("Pencils"),
+    Airbrushes("Airbrushes"),
+    Markers("Markers"),
+    Crayons("Crayons"),
+    Pens("Pens"),
+    Tools("Tools")
+}
+
+/** Optional rendering profile that makes a brush behave differently from a plain solid stroke. */
+sealed interface BrushStyle
+
+/** Flat or rounded nib that stamps along the stroke at a fixed angle. */
+data class NibStyle(
+    val angle: Float, val thickness: Float, val alpha: Int = 245, val round: Boolean = true
+) : BrushStyle
+
+/** Grainy media; crayons use larger waxy grains than pencils. */
+data class GrainStyle(val soft: Boolean, val crayon: Boolean = false) : BrushStyle
+
 enum class BrushTool(
     val label: String, val description: String, val scale: Float, val opacity: Int,
-    val pressureSensitive: Boolean, val sprayFalloff: Float? = null
+    val pressureSensitive: Boolean, val category: BrushCategory,
+    val sprayFalloff: Float? = null, val style: BrushStyle? = null
 ) {
-    Ballpoint("Ballpoint", "Smooth, solid lines", 1f, 255, true),
-    Tattoo("Tattoo pen", "Crisp, even liner", 0.9f, 255, false),
-    Fountain("Fountain pen", "Angled, expressive nib", 1.45f, 245, true),
-    Graphite("Graphite pencil", "Fine paper grain", 0.78f, 155, true),
-    SoftPencil("Soft pencil", "Soft, grainy shading", 1.3f, 130, true),
-    Marker("Marker", "Broad chisel marks", 2.65f, 115, true),
-    Highlighter("Highlighter", "Translucent bands", 4.1f, 72, true),
-    FineAirbrush("Fine airbrush", "Concentrated mist", 2.8f, 140, true, 0.66f),
-    SoftAirbrush("Soft airbrush", "Wide, soft mist", 5.5f, 98, true, 0.34f),
-    Shadow("Shadow", "Soft-edged shading", 5.4f, 150, true),
-    Eraser("Eraser", "Removes ink", 2.8f, 255, false),
-    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false),
-    Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false);
+    // Pens
+    Ballpoint("Ballpoint", "Smooth, solid lines", 1f, 255, true, BrushCategory.Pens),
+    Tattoo("Tattoo pen", "Crisp, even liner", 0.9f, 255, false, BrushCategory.Pens),
+    Fountain("Fountain pen", "Angled, expressive nib", 1.45f, 245, true, BrushCategory.Pens),
+    FineNibFountain(
+        "Fine nib Fountain Pen", "Fine, flexible line", 1.25f, 245, true, BrushCategory.Pens,
+        style = NibStyle(-42f, 0.18f)
+    ),
+    FineNibFountain2(
+        "Fine nib Fountain Pen 2", "Ultra-fine hairlines", 1.15f, 235, true, BrushCategory.Pens,
+        style = NibStyle(-42f, 0.13f, alpha = 235)
+    ),
+    ObliqueNibFountain(
+        "Oblique Nib Fountain Pen", "Angled calligraphy strokes", 1.35f, 245, true, BrushCategory.Pens,
+        style = NibStyle(-62f, 0.22f, round = false)
+    ),
+    HorizontalFlatNibFountain(
+        "Horizontal Flat Nib Fountain Pen", "Broad horizontal strokes", 1.5f, 245, true,
+        BrushCategory.Pens, style = NibStyle(0f, 0.38f, round = false)
+    ),
+    VerticalFlatNibFountain(
+        "Vertical Flat Nib Fountain Pen", "Broad vertical strokes", 1.5f, 245, true,
+        BrushCategory.Pens, style = NibStyle(90f, 0.38f, round = false)
+    ),
+    FineNibFountainClassic(
+        "Fine nib fountain pen", "Light, responsive hairlines", 1.2f, 240, true,
+        BrushCategory.Pens, style = NibStyle(-38f, 0.16f, alpha = 240)
+    ),
+    GelPen("Gel Pen", "Smooth, even gel lines", 0.7f, 235, true, BrushCategory.Pens),
+    // Pencils
+    Graphite("Graphite pencil", "Fine paper grain", 0.78f, 155, true, BrushCategory.Pencils),
+    SoftPencil("Soft pencil", "Soft, grainy shading", 1.3f, 130, true, BrushCategory.Pencils),
+    MechanicalPencil("Mechanical Pencil", "Crisp 0.5 mm lines", 0.62f, 220, true, BrushCategory.Pencils),
+    ColoredPencil(
+        "Colored Pencil", "Waxy color with grain", 0.95f, 210, true, BrushCategory.Pencils,
+        style = GrainStyle(soft = false)
+    ),
+    ColoredPencil2(
+        "Colored Pencil 2", "Soft, blendable color", 1.1f, 185, true, BrushCategory.Pencils,
+        style = GrainStyle(soft = true)
+    ),
+    Pencil4B(
+        "4B Mechanical Pencil", "Dark, smooth shading", 0.85f, 255, true, BrushCategory.Pencils,
+        style = GrainStyle(soft = false)
+    ),
+    Pencil8B(
+        "8B Mechanical Pencil", "Extra-dark soft shading", 1.05f, 255, true, BrushCategory.Pencils,
+        style = GrainStyle(soft = true)
+    ),
+    PencilH("H Mechanical Pencil", "Light, hard lines", 0.5f, 145, true, BrushCategory.Pencils),
+    // Airbrushes
+    FineAirbrush(
+        "Fine airbrush", "Concentrated mist", 2.8f, 140, true, BrushCategory.Airbrushes,
+        sprayFalloff = 0.66f
+    ),
+    SoftAirbrush(
+        "Soft airbrush", "Wide, soft mist", 5.5f, 98, true, BrushCategory.Airbrushes,
+        sprayFalloff = 0.34f
+    ),
+    Spray3("Spray 3", "Medium speckled mist", 3.8f, 115, true, BrushCategory.Airbrushes, 0.5f),
+    Soft("Soft", "Wide, gentle mist", 6.5f, 75, true, BrushCategory.Airbrushes, 0.22f),
+    Spray("Spray", "Speckled airbrush mist", 3.2f, 130, true, BrushCategory.Airbrushes, 0.7f),
+    Solid("Solid", "Even soft-edged coverage", 4.8f, 170, true, BrushCategory.Airbrushes, 0.92f),
+    Shadow("Shadow", "Soft-edged shading", 5.4f, 150, true, BrushCategory.Airbrushes),
+    Clouds("Clouds", "Large, billowy puffs", 9.5f, 55, true, BrushCategory.Airbrushes, 0.12f),
+    Cloud1("Cloud 1", "Very wide cloud wash", 13f, 42, true, BrushCategory.Airbrushes, 0.18f),
+    // Markers
+    Marker("Marker", "Broad chisel marks", 2.65f, 115, true, BrushCategory.Markers),
+    Highlighter("Highlighter", "Translucent bands", 4.1f, 72, true, BrushCategory.Markers),
+    // Crayons
+    Crayon(
+        "Crayon", "Waxy, textured color", 2.2f, 190, true, BrushCategory.Crayons,
+        style = GrainStyle(soft = false, crayon = true)
+    ),
+    SoftCrayon(
+        "Soft Crayon", "Soft, smudgy wax", 3f, 150, true, BrushCategory.Crayons,
+        style = GrainStyle(soft = true, crayon = true)
+    ),
+    // Tools
+    Eraser("Eraser", "Removes ink", 2.8f, 255, false, BrushCategory.Tools),
+    Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false, BrushCategory.Tools),
+    Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false, BrushCategory.Tools);
 
     val dragsInk: Boolean get() = this == Smudge || this == Smear
     val isTemporaryTool: Boolean get() = this == Eraser || this == Smudge
@@ -62,10 +152,12 @@ internal data class BrushFootprint(val width: Float, val height: Float, val angl
 /** The mark a brush leaves at full pressure, in screen pixels at the current zoom. */
 internal fun brushFootprint(tool: BrushTool, brush: Float, canvas: Float, zoom: Float): BrushFootprint {
     val diameter = (brush * tool.scale * canvas * zoom).coerceAtLeast(0f)
-    return when (tool) {
-        BrushTool.Fountain -> BrushFootprint(diameter, diameter * 0.24f, -42f, true)
-        BrushTool.Marker -> BrushFootprint(diameter, diameter * 0.48f, -58f, false)
-        BrushTool.Highlighter -> BrushFootprint(diameter, diameter * 0.37f, 78f, false)
+    val nib = tool.style as? NibStyle
+    return when {
+        tool == BrushTool.Fountain -> BrushFootprint(diameter, diameter * 0.24f, -42f, true)
+        tool == BrushTool.Marker -> BrushFootprint(diameter, diameter * 0.48f, -58f, false)
+        tool == BrushTool.Highlighter -> BrushFootprint(diameter, diameter * 0.37f, 78f, false)
+        nib != null -> BrushFootprint(diameter, diameter * nib.thickness, nib.angle, nib.round)
         else -> BrushFootprint(diameter, diameter, 0f, true)
     }
 }

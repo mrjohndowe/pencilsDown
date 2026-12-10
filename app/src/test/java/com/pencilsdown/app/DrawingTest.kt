@@ -46,6 +46,52 @@ class DrawingTest {
         assertEquals(BrushTool.Tattoo, BrushTool.entries.first { it.name == "Tattoo" })
     }
 
+    @Test fun brushPickerCategoriesContainTheRequestedBrushes() {
+        val requested = mapOf(
+            BrushCategory.Pencils to listOf(
+                "Mechanical Pencil", "Colored Pencil", "Colored Pencil 2",
+                "4B Mechanical Pencil", "8B Mechanical Pencil", "H Mechanical Pencil"
+            ),
+            BrushCategory.Airbrushes to listOf(
+                "Spray 3", "Soft", "Spray", "Solid", "Shadow", "Clouds", "Cloud 1"
+            ),
+            BrushCategory.Markers to listOf("Marker", "Highlighter"),
+            BrushCategory.Crayons to listOf("Crayon", "Soft Crayon"),
+            BrushCategory.Pens to listOf(
+                "Fine nib Fountain Pen", "Fine nib Fountain Pen 2", "Oblique Nib Fountain Pen",
+                "Horizontal Flat Nib Fountain Pen", "Vertical Flat Nib Fountain Pen",
+                "Fine nib fountain pen", "Gel Pen"
+            ),
+            BrushCategory.Tools to listOf("Eraser", "Smudge", "Smear")
+        )
+        for ((category, labels) in requested) {
+            for (label in labels) {
+                assertTrue(
+                    "Missing $label in ${category.label}",
+                    BrushTool.entries.any { it.category == category && it.label == label }
+                )
+            }
+        }
+    }
+
+    @Test fun flatAndFineNibPensReportTheirFootprints() {
+        val fine = brushFootprint(BrushTool.FineNibFountain, 0.01f, 1000f, 1f)
+        assertEquals(12.5f, fine.width, 0.001f)
+        assertEquals(12.5f * 0.18f, fine.height, 0.001f)
+        assertEquals(-42f, fine.angle, 0f)
+        assertTrue(fine.oval)
+
+        val horizontal = brushFootprint(BrushTool.HorizontalFlatNibFountain, 0.01f, 1000f, 1f)
+        assertEquals(15f, horizontal.width, 0.001f)
+        assertEquals(15f * 0.38f, horizontal.height, 0.001f)
+        assertEquals(0f, horizontal.angle, 0f)
+        assertTrue(!horizontal.oval)
+
+        val vertical = brushFootprint(BrushTool.VerticalFlatNibFountain, 0.01f, 1000f, 1f)
+        assertEquals(90f, vertical.angle, 0f)
+        assertTrue(!vertical.oval)
+    }
+
     @Test fun updateVersionsCompareNumerically() {
         assertTrue(AppUpdates.newer("v0.1.20", "0.1.9"))
         assertTrue(!AppUpdates.newer("v0.1.19", "0.1.20"))
