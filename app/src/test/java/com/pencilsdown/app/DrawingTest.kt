@@ -224,6 +224,10 @@ class DrawingTest {
         assertEquals(78f, highlighter.angle, 0f)
     }
 
+    @Test fun newDraftsStartWithCoarseTraceDetail() {
+        assertEquals(0.25f, Draft().traceDetail, 0f)
+    }
+
     @Test fun lowerTraceDetailHidesSmallFeatures() {
         val width = 200
         val height = 160

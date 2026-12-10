@@ -91,7 +91,7 @@ data class Draft(
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
     val traceLines: Boolean = false,
     val traceWeight: Float = 0f,
-    val traceDetail: Float = 1f,
+    val traceDetail: Float = 0.25f,
     val traceOpacity: Float = 1f
 ) {
     internal val referenceMode: ReferenceMode
