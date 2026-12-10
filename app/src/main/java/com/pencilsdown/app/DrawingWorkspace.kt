@@ -76,6 +76,7 @@ internal val studioPalette = listOf(
 
 internal enum class StudioGlyph(val path: String) {
     Ballpoint("M5 19 L7 13 L17 3 L21 7 L11 17 Z M7 13 L11 17 M14 5 L18 9 M14 8 L20 14"),
+    Tattoo("M8 4 H15 L17 8 L14 11 H9 L7 8 Z M9 5 V9 M13 5 V9 M12 11 V16 M10 16 H14 M11 16 L12 21 L13 16"),
     Fountain("M12 3 L20 10 L17 19 L12 21 L7 19 L4 10 Z M12 4 V14 M10 15 A2 2 0 1 0 14 15 A2 2 0 1 0 10 15"),
     Graphite("M4 20 L6 13 L16 3 L21 8 L11 18 Z M6 13 L11 18 M13 6 L18 11 M9 14 L17 6"),
     SoftPencil("M4 20 L6 13 L15 4 Q17 2 19 4 L20 5 Q22 7 20 9 L11 18 Z M6 13 L11 18 M13 6 L18 11 M4 20 L8 19"),
