@@ -224,8 +224,26 @@ class DrawingTest {
         assertEquals(78f, highlighter.angle, 0f)
     }
 
-    @Test fun newDraftsStartWithCoarseTraceDetail() {
-        assertEquals(0.25f, Draft().traceDetail, 0f)
+    @Test fun newDraftsStartAtOriginalFullTraceDetail() {
+        assertEquals(DEFAULT_TRACE_DETAIL, Draft().traceDetail, 0f)
+        assertEquals(1f, traceDetailLevel(Draft().traceDetail), 0f)
+        assertEquals(MAX_TRACE_DETAIL_LEVEL, traceDetailLevel(1f), 0.0001f)
+    }
+
+    @Test fun raisingTraceDetailAboveStartAddsFinerLines() {
+        val width = 200
+        val height = 160
+        val colors = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            grayPixel(if (x in 95..99 && y in 75..79) 30 else 205)
+        }
+
+        val atStart = traceLineAlpha(colors, width, height, detail = DEFAULT_TRACE_DETAIL)
+        val detailed = traceLineAlpha(colors, width, height, detail = 1f)
+
+        assertTrue((72..84).all { y -> (91..105).all { x -> atStart[y * width + x] == 0 } })
+        assertTrue((72..84).any { y -> (91..105).count { x -> detailed[y * width + x] > 0 } >= 4 })
     }
 
     @Test fun lowerTraceDetailHidesSmallFeatures() {

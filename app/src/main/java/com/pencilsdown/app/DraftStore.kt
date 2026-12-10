@@ -50,8 +50,8 @@ class DraftStore(directory: File) {
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             traceLines = json.optBoolean("traceLines"),
             traceWeight = quantizeSketchWeight(json.optDouble("traceWeight", 0.0).toFloat()),
-            traceDetail = json.optDouble("traceDetail", 0.25).toFloat()
-                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 0.25f },
+            traceDetail = json.optDouble("traceDetail", DEFAULT_TRACE_DETAIL.toDouble()).toFloat()
+                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else DEFAULT_TRACE_DETAIL },
             traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
@@ -179,7 +179,7 @@ internal class PhotoSketch(bitmap: Bitmap) {
 
 fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
 
-internal class PhotoTrace(bitmap: Bitmap, detail: Float = 1f) {
+internal class PhotoTrace(bitmap: Bitmap, detail: Float = DEFAULT_TRACE_DETAIL) {
     private val width = bitmap.width
     private val height = bitmap.height
     private val alpha = traceLineAlpha(bitmap.colorPixels(), width, height, detail)
@@ -197,8 +197,9 @@ internal class PhotoTrace(bitmap: Bitmap, detail: Float = 1f) {
     }
 }
 
-internal fun makeTraceLines(bitmap: Bitmap, weight: Float = 0f, detail: Float = 1f): Bitmap? =
-    PhotoTrace(bitmap, detail).render(weight)
+internal fun makeTraceLines(
+    bitmap: Bitmap, weight: Float = 0f, detail: Float = DEFAULT_TRACE_DETAIL
+): Bitmap? = PhotoTrace(bitmap, detail).render(weight)
 
 private fun Bitmap.colorPixels(): IntArray =
     IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

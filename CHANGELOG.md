@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.28
+
+- Photo trace lines now keep their original full detail at the starting 25% setting, and raising Detail adds finer lines than before.
+
 ## 0.1.27
 
 - Photo trace lines now start at 25% detail, and the Detail slider adds finer lines in 5% steps up to 100%.

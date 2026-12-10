@@ -91,7 +91,7 @@ data class Draft(
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
     val traceLines: Boolean = false,
     val traceWeight: Float = 0f,
-    val traceDetail: Float = 0.25f,
+    val traceDetail: Float = DEFAULT_TRACE_DETAIL,
     val traceOpacity: Float = 1f
 ) {
     internal val referenceMode: ReferenceMode
@@ -352,11 +352,27 @@ private const val TRACE_DIRECTIONS = 256
 private val traceCos = FloatArray(TRACE_DIRECTIONS) { cos(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
 private val traceSin = FloatArray(TRACE_DIRECTIONS) { sin(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
 
-internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int, detail: Float = 1f): IntArray {
+internal const val DEFAULT_TRACE_DETAIL = 0.25f
+internal const val MAX_TRACE_DETAIL_LEVEL = 1.75f
+
+/**
+ * Slider 25% keeps the original full trace. Lower values drop more detail;
+ * higher values add finer lines than the original trace could show.
+ */
+internal fun traceDetailLevel(detail: Float): Float {
+    val fraction = if (detail.isFinite()) detail.coerceIn(0f, 1f) else 1f
+    if (fraction <= DEFAULT_TRACE_DETAIL) return fraction / DEFAULT_TRACE_DETAIL
+    val aboveStart = (fraction - DEFAULT_TRACE_DETAIL) / (1f - DEFAULT_TRACE_DETAIL)
+    return 1f + aboveStart * (MAX_TRACE_DETAIL_LEVEL - 1f)
+}
+
+internal fun traceLineAlpha(
+    colors: IntArray, width: Int, height: Int, detail: Float = DEFAULT_TRACE_DETAIL
+): IntArray {
     fun channel(color: Int, shift: Int): Int = (color ushr shift) and 255
 
     require(width > 0 && height > 0 && colors.size == width * height)
-    val level = if (detail.isFinite()) detail.coerceIn(0f, 1f) else 1f
+    val level = traceDetailLevel(detail)
     // Smooth at a scale relative to the photo, not a fixed number of pixels.
     // Two separable box passes approximate a Gaussian and suppress pores,
     // grain, fine hair, and other small texture before detecting contours.
