@@ -106,6 +106,7 @@ internal enum class StudioGlyph(val path: String) {
     Settings("M5 5 V19 M12 5 V19 M19 5 V19 M3 9 H7 M10 15 H14 M17 10 H21"),
     Add("M12 5 V19 M5 12 H19"),
     Close("M6 6 L18 18 M18 6 L6 18"),
+    Back("M15 5 L8 12 L15 19"),
     Eye("M3 12 C7 5 17 5 21 12 C17 19 7 19 3 12 Z M12 9 A3 3 0 1 1 11.99 9 Z"),
     EyeOff("M3 12 C5 9 7 8 9 7.5 M13 7 C16 7 19 9 21 12 C20 14 18 15 17 15.5 M14 17 C10 18 6 16 3 12 M4 4 L20 20"),
     Lock("M6 10 H18 V20 H6 Z M9 10 V7 C9 3 15 3 15 7 V10 M12 14 V16"),

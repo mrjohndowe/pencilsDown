@@ -172,6 +172,19 @@ data class Stroke(
     val renderVersion: Int = CURRENT_BRUSH_RENDERING
 )
 data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
+
+/** Removes the newest stroke on [layerId], returning the new ink and the removed stroke. */
+internal fun removeLastStroke(strokes: List<Stroke>, layerId: String): Pair<List<Stroke>, IndexedValue<Stroke>>? {
+    val index = strokes.indexOfLast { it.layerId == layerId }
+    if (index < 0) return null
+    val next = strokes.toMutableList()
+    val removed = next.removeAt(index)
+    return next to IndexedValue(index, removed)
+}
+
+/** Re-inserts a redone stroke near its old position without indexing past the ink list. */
+internal fun insertRedoStroke(strokes: List<Stroke>, entry: IndexedValue<Stroke>): List<Stroke> =
+    strokes.toMutableList().apply { add(entry.index.coerceIn(0, size), entry.value) }
 internal enum class ReferenceMode { Photo, Sketch, Trace }
 
 data class Draft(

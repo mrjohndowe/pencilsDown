@@ -2,6 +2,7 @@ package com.pencilsdown.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -268,6 +269,35 @@ class DrawingTest {
         assertEquals(41f, highlighter.width, 0.001f)
         assertEquals(15.17f, highlighter.height, 0.001f)
         assertEquals(78f, highlighter.angle, 0f)
+    }
+
+    @Test fun undoStopsCleanlyWhenTheLayerHasNoInk() {
+        assertNull(removeLastStroke(emptyList(), BASE_LAYER_ID))
+        assertNull(removeLastStroke(listOf(first.copy(layerId = "guide")), BASE_LAYER_ID))
+    }
+
+    @Test fun undoRemovesOnlyTheNewestStrokeOnTheActiveLayer() {
+        val older = first.copy(layerId = "ink")
+        val other = second.copy(layerId = "guide")
+        val newer = second.copy(layerId = "ink")
+
+        val (remaining, entry) = requireNotNull(removeLastStroke(listOf(older, other, newer), "ink"))
+
+        assertEquals(listOf(older, other), remaining)
+        assertEquals(2, entry.index)
+        assertEquals(newer, entry.value)
+
+        val (stillInked, olderEntry) = requireNotNull(removeLastStroke(remaining, "ink"))
+        assertEquals(listOf(other), stillInked)
+        assertEquals(0, olderEntry.index)
+        assertEquals(older, olderEntry.value)
+        assertNull(removeLastStroke(stillInked, "ink"))
+    }
+
+    @Test fun redoKeepsTheStrokeInsideTheInkList() {
+        assertEquals(listOf(first, second), insertRedoStroke(listOf(first), IndexedValue(1, second)))
+        assertEquals(listOf(first, second), insertRedoStroke(listOf(first), IndexedValue(99, second)))
+        assertEquals(listOf(second, first), insertRedoStroke(listOf(first), IndexedValue(-1, second)))
     }
 
     @Test fun newDraftsStartAtOriginalFullTraceDetail() {

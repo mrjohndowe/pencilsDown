@@ -3,6 +3,7 @@ package com.pencilsdown.app
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -333,56 +334,101 @@ internal val BrushTool.icon: StudioGlyph
 
 @Composable
 internal fun BrushPicker(selected: BrushTool, select: (BrushTool) -> Unit, dismiss: () -> Unit) {
+    var categoryName by rememberSaveable { mutableStateOf<String?>(null) }
+    val category = categoryName?.let { name -> BrushCategory.entries.firstOrNull { it.name == name } }
+    BackHandler(enabled = category != null) { categoryName = null }
     StudioDialog(onDismissRequest = dismiss) {
         val colors = MaterialTheme.colorScheme
         Surface(shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
             Column(Modifier.fillMaxWidth().heightIn(max = 576.dp).padding(10.dp)) {
                 Row(Modifier.fillMaxWidth().padding(start = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Brushes and tools", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    if (category != null) {
+                        StudioIconButton(StudioGlyph.Back, "Back to brush categories", { categoryName = null })
+                    }
+                    Text(category?.label ?: "Brushes and tools", Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleLarge)
                     StudioIconButton(StudioGlyph.Close, "Close brushes", dismiss)
                 }
-                val groups = remember {
-                    BrushCategory.entries.map { category ->
-                        category to BrushTool.entries.filter { it.category == category }
-                    }.filter { it.second.isNotEmpty() }
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
-                    for ((category, tools) in groups) {
-                        item(key = "category-${category.name}") {
-                            Text(
-                                category.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = colors.primary,
-                                modifier = Modifier.padding(start = 7.dp, top = 8.dp, bottom = 2.dp)
-                            )
+                if (category == null) {
+                    Text("Choose a category", Modifier.padding(start = 7.dp, bottom = 3.dp),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp),
+                        contentPadding = PaddingValues(bottom = 4.dp)) {
+                        items(BrushCategory.entries, key = { it.name }) { item ->
+                            BrushCategoryRow(item, selected) { categoryName = item.name }
                         }
+                    }
+                } else {
+                    val tools = remember(category) { BrushTool.entries.filter { it.category == category } }
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp),
+                        contentPadding = PaddingValues(bottom = 4.dp)) {
                         items(tools, key = { it.name }) { tool ->
-                            val image = remember(tool) { brushSample(tool).asImageBitmap() }
-                            val active = tool == selected
-                            Surface(
-                                onClick = { select(tool) },
-                                modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
-                                shape = RoundedCornerShape(11.dp),
-                                color = if (active) colors.primary.copy(alpha = 0.12f) else colors.surface,
-                                border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
-                            ) {
-                                Row(
-                                    Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    StudioIcon(tool.icon)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(tool.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                                        Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                    }
-                                    Image(image, contentDescription = null, contentScale = ContentScale.Fit,
-                                        modifier = Modifier.size(width = 78.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
-                                }
-                            }
+                            BrushToolRow(tool, tool == selected) { select(tool) }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BrushCategoryRow(category: BrushCategory, selected: BrushTool, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tools = remember(category) { BrushTool.entries.filter { it.category == category } }
+    val current = tools.firstOrNull { it == selected }
+    val preview = current ?: tools.first()
+    val sample = remember(preview) { brushSample(preview).asImageBitmap() }
+    val highlight = current != null
+    Surface(
+        onClick = open,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Open ${category.label}" },
+        shape = RoundedCornerShape(11.dp),
+        color = if (highlight) colors.primary.copy(alpha = 0.12f) else colors.surface,
+        border = BorderStroke(1.dp, if (highlight) colors.primary else colors.outlineVariant)
+    ) {
+        Row(
+            Modifier.heightIn(min = 62.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioIcon(preview.icon)
+            Column(Modifier.weight(1f)) {
+                Text(category.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    current?.let { "Selected · ${it.label}" }
+                        ?: if (category == BrushCategory.Tools) "${tools.size} tools" else "${tools.size} brushes",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                )
+            }
+            Image(sample, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.size(width = 62.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
+            Text("›", style = MaterialTheme.typography.titleLarge, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun BrushToolRow(tool: BrushTool, active: Boolean, select: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val image = remember(tool) { brushSample(tool).asImageBitmap() }
+    Surface(
+        onClick = select,
+        modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
+        shape = RoundedCornerShape(11.dp),
+        color = if (active) colors.primary.copy(alpha = 0.12f) else colors.surface,
+        border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
+    ) {
+        Row(
+            Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioIcon(tool.icon)
+            Column(Modifier.weight(1f)) {
+                Text(tool.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+                modifier = Modifier.size(width = 78.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
         }
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.31
+
+- Brushes and tools now open in category sub-menus, with the current brush highlighted.
+- Fixed crashes when undoing quickly or after the active layer's ink changed.
+
 ## 0.1.30
 
 - Existing photo traces now open at the starting 25% detail that shows the original full trace, instead of keeping the old 100% setting.
