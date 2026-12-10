@@ -1,6 +1,5 @@
 package com.pencilsdown.app
 
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -93,18 +92,7 @@ class MainActivity : ComponentActivity() {
                             Studio(
                                 store, loadedDraft, photos, community, community::installExamples, library, selected,
                                 selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
-                                togglePenOnly = {
-                                    penOnly = !penOnly
-                                    if (penOnly) {
-                                        // Android displays its own screen-pinning confirmation.
-                                        runCatching { startLockTask() }
-                                    } else {
-                                        val manager = getSystemService(ActivityManager::class.java)
-                                        if (manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_PINNED) {
-                                            runCatching { stopLockTask() }
-                                        }
-                                    }
-                                }
+                                togglePenOnly = { penOnly = !penOnly }
                             )
                         }
                     }
@@ -440,7 +428,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         autosave(draft.copy(layers = next))
     }
 
-    BackHandler(enabled = penOnly || tab != 0 || focusCanvas || showLayers) {
+    BackHandler(enabled = tab != 0 || focusCanvas || showLayers) {
         when {
             tab != 0 -> tab = 0
             focusCanvas -> focusCanvas = false

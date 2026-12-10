@@ -1,5 +1,9 @@
 project: pencilsDown
 releases:
+  - version: "0.1.23"
+    changes:
+      - "Fixed Pen only still pinning the screen and blocking Back; Android Back and Home work normally again."
+
   - version: "0.1.22"
     changes:
       - "Removed screen pinning and the Pen only Back override; Android Back and Home behave normally."
