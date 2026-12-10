@@ -276,6 +276,13 @@ class DrawingTest {
         assertEquals(MAX_TRACE_DETAIL_LEVEL, traceDetailLevel(1f), 0.0001f)
     }
 
+    @Test fun legacyFullTraceDetailMigratesToTheStartingSetting() {
+        assertEquals(DEFAULT_TRACE_DETAIL, traceDetailFromStorage(1f, 0), 0f)
+        assertEquals(0.5f, traceDetailFromStorage(0.5f, 0), 0f)
+        assertEquals(DEFAULT_TRACE_DETAIL, traceDetailFromStorage(Float.NaN, 0), 0f)
+        assertEquals(1f, traceDetailFromStorage(1f, TRACE_DETAIL_STORAGE_VERSION), 0f)
+    }
+
     @Test fun raisingTraceDetailAboveStartAddsFinerLines() {
         val width = 200
         val height = 160

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.30
+
+- Existing photo traces now open at the starting 25% detail that shows the original full trace, instead of keeping the old 100% setting.
+
 ## 0.1.29
 
 - Added Pencils, Airbrushes, Markers, Crayons, and Pens categories to the brush picker.

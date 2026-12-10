@@ -1,5 +1,9 @@
 project: pencilsDown
 releases:
+  - version: "0.1.30"
+    changes:
+      - "Existing photo traces now open at the starting 25% detail that shows the original full trace, instead of keeping the old 100% setting."
+
   - version: "0.1.29"
     changes:
       - "Added Pencils, Airbrushes, Markers, Crayons, and Pens categories to the brush picker."
