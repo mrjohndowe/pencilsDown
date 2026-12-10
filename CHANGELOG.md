@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.26
+
+- The pen hover cursor now follows each brush's nib shape and true mark size, scaling with zoom.
+
 ## 0.1.25
 
 - Trace lines now use a Detail slider, so you can choose how much fine edge and texture detail is traced.

@@ -57,6 +57,19 @@ enum class BrushTool(
     val isTemporaryTool: Boolean get() = this == Eraser || this == Smudge
 }
 
+internal data class BrushFootprint(val width: Float, val height: Float, val angle: Float, val oval: Boolean)
+
+/** The mark a brush leaves at full pressure, in screen pixels at the current zoom. */
+internal fun brushFootprint(tool: BrushTool, brush: Float, canvas: Float, zoom: Float): BrushFootprint {
+    val diameter = (brush * tool.scale * canvas * zoom).coerceAtLeast(0f)
+    return when (tool) {
+        BrushTool.Fountain -> BrushFootprint(diameter, diameter * 0.24f, -42f, true)
+        BrushTool.Marker -> BrushFootprint(diameter, diameter * 0.48f, -58f, false)
+        BrushTool.Highlighter -> BrushFootprint(diameter, diameter * 0.37f, 78f, false)
+        else -> BrushFootprint(diameter, diameter, 0f, true)
+    }
+}
+
 data class Stroke(
     val color: Int,
     val width: Float,
