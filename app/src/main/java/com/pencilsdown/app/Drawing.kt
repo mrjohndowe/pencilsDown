@@ -78,6 +78,7 @@ data class Draft(
     val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
     val traceLines: Boolean = false,
     val traceWeight: Float = 0f,
+    val traceDetail: Float = 1f,
     val traceOpacity: Float = 1f
 ) {
     internal val referenceMode: ReferenceMode
@@ -338,10 +339,11 @@ private const val TRACE_DIRECTIONS = 256
 private val traceCos = FloatArray(TRACE_DIRECTIONS) { cos(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
 private val traceSin = FloatArray(TRACE_DIRECTIONS) { sin(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
 
-internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray {
+internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int, detail: Float = 1f): IntArray {
     fun channel(color: Int, shift: Int): Int = (color ushr shift) and 255
 
     require(width > 0 && height > 0 && colors.size == width * height)
+    val level = if (detail.isFinite()) detail.coerceIn(0f, 1f) else 1f
     // Smooth at a scale relative to the photo, not a fixed number of pixels.
     // Two separable box passes approximate a Gaussian and suppress pores,
     // grain, fine hair, and other small texture before detecting contours.
@@ -445,8 +447,11 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
     // Hysteresis allows a weaker segment to continue a strong feature without
     // bringing back disconnected low-contrast background edges. Comparing
     // interpolated neighbours keeps curved ridges smooth rather than blocky.
-    val weakThreshold = 80
-    val strongThreshold = 145
+    // Detail raises the thresholds and minimum feature size at the low end so
+    // faint texture and tiny marks drop out, while the high end keeps the
+    // original sensitive contour detection.
+    val weakThreshold = (160f - 80f * level).roundToInt()
+    val strongThreshold = (225f - 80f * level).roundToInt()
     val candidates = ByteArray(colors.size)
     for (y in 0 until height) for (x in 0 until width) {
         // The crop frame is not part of the photo, so never trace its border.
@@ -463,8 +468,8 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
         }
     }
 
-    val minimumLength = maxOf(5, shortEdge / 16)
-    val minimumSpan = maxOf(3, shortEdge / 28)
+    val minimumLength = maxOf(5, (shortEdge / (8f + 8f * level)).roundToInt())
+    val minimumSpan = maxOf(3, (shortEdge / (14f + 14f * level)).roundToInt())
     val queue = IntArray(colors.size)
     val alpha = IntArray(colors.size)
     for (start in candidates.indices) {

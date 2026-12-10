@@ -229,9 +229,17 @@ internal fun StudioHeader(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+private fun SliderState.percent(): Int {
+    val span = valueRange.endInclusive - valueRange.start
+    return if (span <= 0f) 0
+    else (((value - valueRange.start) / span) * 100).roundToInt().coerceIn(0, 100)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RailSlider(state: SliderState, height: Dp, label: String) {
     val accent = MaterialTheme.colorScheme.primary
+    val steps = state.steps
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Slider(
             state = state,
@@ -259,6 +267,12 @@ private fun RailSlider(state: SliderState, height: Dp, label: String) {
                         drawRoundRect(accent.copy(alpha = 0.72f),
                             size = Size(size.width * fraction, size.height), cornerRadius = radius)
                     }
+                    val tickColor = Color(0xffe4e4ee).copy(alpha = 0.38f)
+                    for (tick in 1..steps) {
+                        val x = size.width * tick / (steps + 1)
+                        drawLine(tickColor, Offset(x, 1.dp.toPx()), Offset(x, size.height - 1.dp.toPx()),
+                            strokeWidth = 1.dp.toPx())
+                    }
                 }
             }
         )
@@ -271,7 +285,7 @@ internal fun BrushControls(
     size: SliderState, opacity: SliderState, ink: Int, availableHeight: Dp, setInk: (Int) -> Unit,
     openRgb: () -> Unit, hide: () -> Unit, modifier: Modifier = Modifier
 ) {
-    val sliderHeight = ((availableHeight - 133.dp) / 2).coerceIn(48.dp, 132.dp)
+    val sliderHeight = ((availableHeight - 162.dp) / 2).coerceIn(48.dp, 132.dp)
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.width(48.dp).heightIn(max = availableHeight),
@@ -283,8 +297,12 @@ internal fun BrushControls(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text("Size", style = MaterialTheme.typography.labelSmall)
+            Text("${size.percent()}%", style = MaterialTheme.typography.labelSmall,
+                color = colors.primary)
             RailSlider(size, sliderHeight, "Brush size")
             Text("Opacity", style = MaterialTheme.typography.labelSmall)
+            Text("${opacity.percent()}%", style = MaterialTheme.typography.labelSmall,
+                color = colors.primary)
             RailSlider(opacity, sliderHeight, "Ink opacity")
             StudioPopup(anchor = { open ->
                 IconButton(onClick = open, modifier = Modifier.semantics {
