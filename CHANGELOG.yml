@@ -1,5 +1,10 @@
 project: pencilsDown
 releases:
+  - version: "0.1.22"
+    changes:
+      - "Removed screen pinning and the Pen only Back override; Android Back and Home behave normally."
+      - "Pen only mode now blocks single-finger and three-or-more-finger touches, rejects palm contact, keeps controls stylus-only, and allows exactly two-finger canvas gestures."
+
   - version: "0.1.21"
     changes:
       - "Simplify photo trace lines to prominent outlines and major interior features, filtering fine texture and isolated marks."
