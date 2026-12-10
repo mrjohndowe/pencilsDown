@@ -13,6 +13,39 @@ class DrawingTest {
         assertArrayEquals(intArrayOf(0, 0, 200, 0, 0), alpha)
     }
 
+    @Test fun traceThicknessGrowsInQuarterStepCoverage() {
+        val alpha = intArrayOf(0, 0, 200, 0, 0)
+        val neighbours = listOf(0.25f, 0.5f, 0.75f, 1f)
+            .map { weight -> thickenTrace(alpha, 5, 1, weight)[1] }
+        assertEquals(listOf(50, 100, 150, 200), neighbours)
+    }
+
+    @Test fun traceThicknessHasRoundAntiAliasedCorners() {
+        val alpha = IntArray(9)
+        alpha[4] = 200
+
+        val thickened = thickenTrace(alpha, 3, 3, 1f)
+
+        assertEquals(200, thickened[4])
+        assertEquals(200, thickened[1])
+        assertEquals(200, thickened[3])
+        assertEquals(200, thickened[5])
+        assertEquals(200, thickened[7])
+        assertEquals(117, thickened[0])
+        assertEquals(117, thickened[2])
+        assertEquals(117, thickened[6])
+        assertEquals(117, thickened[8])
+    }
+
+    @Test fun tattooPenIsACrispEvenLiner() {
+        val pen = BrushTool.Tattoo
+        assertEquals("Tattoo pen", pen.label)
+        assertTrue(!pen.pressureSensitive)
+        assertTrue(!pen.dragsInk)
+        assertEquals(255, pen.opacity)
+        assertEquals(BrushTool.Tattoo, BrushTool.entries.first { it.name == "Tattoo" })
+    }
+
     @Test fun updateVersionsCompareNumerically() {
         assertTrue(AppUpdates.newer("v0.1.20", "0.1.9"))
         assertTrue(!AppUpdates.newer("v0.1.19", "0.1.20"))
@@ -97,9 +130,9 @@ class DrawingTest {
 
         val trace = traceLineAlpha(colors, width, height)
 
-        for (row in 0 until height) {
+        for (row in 1 until height - 1) {
             val columns = (0 until width).filter { trace[row * width + it] > 0 }
-            assertEquals(1, columns.size)
+            assertEquals("row $row columns $columns", 1, columns.size)
             assertTrue(columns.single() in 11..12)
         }
         assertArrayEquals(original, colors)
@@ -115,9 +148,9 @@ class DrawingTest {
 
         val trace = traceLineAlpha(colors, width, height)
 
-        for (column in 0 until width) {
+        for (column in 1 until width - 1) {
             val rows = (0 until height).filter { trace[it * width + column] > 0 }
-            assertEquals(1, rows.size)
+            assertEquals("column $column rows $rows", 1, rows.size)
             assertTrue(rows.single() in 7..8)
         }
     }

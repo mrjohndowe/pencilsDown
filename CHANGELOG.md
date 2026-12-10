@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.24
+
+- Added a Tattoo pen brush for crisp, even liner work.
+- Smooth and round trace lines with anti-aliased thickness, following curved edges more accurately.
+- Use the S Pen button: click once to show or hide the sketch, twice for trace lines, three times to cycle pens, or hold it for a pen wheel.
+- Choose what each S Pen button gesture does, including undo, eraser, Pen only, and the pen wheel.
+
 ## 0.1.23
 
 - Fixed Pen only still pinning the screen and blocking Back; Android Back and Home work normally again.

@@ -9,8 +9,12 @@ import android.graphics.RectF
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 data class Dot(val x: Float, val y: Float, val pressure: Float = 1f)
 
@@ -36,6 +40,7 @@ enum class BrushTool(
     val pressureSensitive: Boolean, val sprayFalloff: Float? = null
 ) {
     Ballpoint("Ballpoint", "Smooth, solid lines", 1f, 255, true),
+    Tattoo("Tattoo pen", "Crisp, even liner", 0.9f, 255, false),
     Fountain("Fountain pen", "Angled, expressive nib", 1.45f, 245, true),
     Graphite("Graphite pencil", "Fine paper grain", 0.78f, 155, true),
     SoftPencil("Soft pencil", "Soft, grainy shading", 1.3f, 130, true),
@@ -329,6 +334,10 @@ internal fun sketchLines(gray: IntArray, width: Int, height: Int): IntArray {
     return tones
 }
 
+private const val TRACE_DIRECTIONS = 256
+private val traceCos = FloatArray(TRACE_DIRECTIONS) { cos(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
+private val traceSin = FloatArray(TRACE_DIRECTIONS) { sin(it * 2.0 * Math.PI / TRACE_DIRECTIONS).toFloat() }
+
 internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray {
     fun channel(color: Int, shift: Int): Int = (color ushr shift) and 255
 
@@ -409,40 +418,47 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
                     magnitude = contrast
                 }
             }
-            val horizontal = abs(dx)
-            val vertical = abs(dy)
             strength[row + x] = (magnitude * (radius + 1)).coerceAtMost(32767).toShort()
-            direction[row + x] = when {
-                vertical * 5 <= horizontal * 2 -> 0
-                horizontal * 5 <= vertical * 2 -> 1
-                (dx > 0) == (dy > 0) -> 2
-                else -> 3
-            }.toByte()
+            // Store the gradient direction so suppression can follow the true
+            // edge normal instead of snapping to horizontal, vertical or 45°.
+            direction[row + x] = (atan2(dy.toDouble(), dx.toDouble()) *
+                (TRACE_DIRECTIONS / (2.0 * Math.PI))).roundToInt().toByte()
         }
     }
 
-    fun strengthAt(x: Int, y: Int): Int =
-        if (x in 0 until width && y in 0 until height) strength[y * width + x].toInt() else 0
+    fun sampledStrength(x: Float, y: Float): Float {
+        if (x < 0f || y < 0f || x > width - 1f || y > height - 1f) return 0f
+        val left = x.toInt()
+        val top = y.toInt()
+        val right = minOf(left + 1, width - 1)
+        val bottom = minOf(top + 1, height - 1)
+        val fractionX = x - left
+        val fractionY = y - top
+        val topRow = strength[top * width + left].toInt() * (1f - fractionX) +
+            strength[top * width + right].toInt() * fractionX
+        val bottomRow = strength[bottom * width + left].toInt() * (1f - fractionX) +
+            strength[bottom * width + right].toInt() * fractionX
+        return topRow * (1f - fractionY) + bottomRow * fractionY
+    }
 
     // Keep thin contrast ridges, then retain only strong, extended contours.
     // Hysteresis allows a weaker segment to continue a strong feature without
-    // bringing back disconnected low-contrast background edges.
+    // bringing back disconnected low-contrast background edges. Comparing
+    // interpolated neighbours keeps curved ridges smooth rather than blocky.
     val weakThreshold = 80
     val strongThreshold = 145
     val candidates = ByteArray(colors.size)
     for (y in 0 until height) for (x in 0 until width) {
+        // The crop frame is not part of the photo, so never trace its border.
+        if (x == 0 || y == 0 || x == width - 1 || y == height - 1) continue
         val index = y * width + x
         val magnitude = strength[index].toInt()
         if (magnitude < weakThreshold) continue
-        val axis = direction[index].toInt()
-        val stepX = when (axis) {
-            1 -> 0
-            3 -> -1
-            else -> 1
-        }
-        val stepY = if (axis == 0) 0 else 1
-        if (magnitude > strengthAt(x - stepX, y - stepY) &&
-            magnitude >= strengthAt(x + stepX, y + stepY)) {
+        val angle = direction[index].toInt() and (TRACE_DIRECTIONS - 1)
+        val normalX = traceCos[angle]
+        val normalY = traceSin[angle]
+        if (magnitude > sampledStrength(x - normalX, y - normalY) &&
+            magnitude >= sampledStrength(x + normalX, y + normalY)) {
             candidates[index] = if (magnitude >= strongThreshold) 2 else 1
         }
     }
@@ -489,9 +505,68 @@ internal fun traceLineAlpha(colors: IntArray, width: Int, height: Int): IntArray
 
 internal fun thickenTrace(alpha: IntArray, width: Int, height: Int, weight: Float): IntArray {
     if (weight <= 0f) return alpha
-    val inverted = IntArray(alpha.size) { 255 - alpha[it] }
-    val expanded = thickenSketch(inverted, width, height, weight)
-    return IntArray(expanded.size) { 255 - expanded[it] }
+    require(width > 0 && height > 0 && alpha.size == width * height)
+    // Nearest-ridge transform. Each pixel records the offset to the closest
+    // traced pixel, so thickness grows as a round anti-aliased stroke with
+    // soft edges and round ends instead of a hard square stamp.
+    val unreachable = 1 shl 14
+    val offsetX = IntArray(alpha.size)
+    val offsetY = IntArray(alpha.size)
+    for (index in alpha.indices) {
+        if (alpha[index] > 0) continue
+        offsetX[index] = unreachable
+        offsetY[index] = unreachable
+    }
+    val forward = intArrayOf(-1, -1, 0, -1, 1, -1, -1, 0)
+    val backward = intArrayOf(1, 1, 0, 1, -1, 1, 1, 0)
+    for (pass in 0..1) {
+        val directions = if (pass == 0) forward else backward
+        val rows = if (pass == 0) 0 until height else height - 1 downTo 0
+        for (y in rows) {
+            val columns = if (pass == 0) 0 until width else width - 1 downTo 0
+            for (x in columns) {
+                val index = y * width + x
+                var bestX = offsetX[index]
+                var bestY = offsetY[index]
+                if (bestX == 0 && bestY == 0) continue
+                var best = bestX * bestX + bestY * bestY
+                for (direction in 0 until 4) {
+                    val neighborX = x + directions[direction * 2]
+                    val neighborY = y + directions[direction * 2 + 1]
+                    if (neighborX !in 0 until width || neighborY !in 0 until height) continue
+                    val neighbor = neighborY * width + neighborX
+                    if (offsetX[neighbor] == unreachable || offsetY[neighbor] == unreachable) continue
+                    val candidateX = offsetX[neighbor] + neighborX - x
+                    val candidateY = offsetY[neighbor] + neighborY - y
+                    val distance = candidateX * candidateX + candidateY * candidateY
+                    if (distance < best) {
+                        best = distance
+                        bestX = candidateX
+                        bestY = candidateY
+                    }
+                }
+                offsetX[index] = bestX
+                offsetY[index] = bestY
+            }
+        }
+    }
+    val expanded = IntArray(alpha.size)
+    val edge = weight + 1f
+    for (y in 0 until height) for (x in 0 until width) {
+        val index = y * width + x
+        val dx = offsetX[index]
+        val dy = offsetY[index]
+        if (dx == unreachable || dy == unreachable) continue
+        val distance = sqrt((dx * dx + dy * dy).toDouble())
+        val coverage = (edge - distance).coerceIn(0.0, 1.0)
+        if (coverage <= 0.0) continue
+        val seedX = x + dx
+        val seedY = y + dy
+        if (seedX !in 0 until width || seedY !in 0 until height) continue
+        val source = alpha[seedY * width + seedX]
+        if (source > 0) expanded[index] = (source * coverage).roundToInt()
+    }
+    return expanded
 }
 
 internal fun thickenSketch(tones: IntArray, width: Int, height: Int, radius: Float): IntArray {

@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -64,6 +65,8 @@ class MainActivity : ComponentActivity() {
     private var penOnly by mutableStateOf(false)
     private val penInput = PenInputFilter()
     private val penTransform = PenCanvasTransform()
+    private val penButton = PenButtonController()
+    private var stylusKeySeen = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_PencilsDown)
@@ -91,6 +94,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             Studio(
                                 store, loadedDraft, photos, community, community::installExamples, library, selected,
+                                penButton = penButton,
                                 selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
                                 togglePenOnly = { penOnly = !penOnly }
                             )
@@ -111,14 +115,44 @@ class MainActivity : ComponentActivity() {
         return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
-        (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY) {
+            stylusKeySeen = true
+            when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) penButton.press()
+                KeyEvent.ACTION_UP -> penButton.release()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        // Some pens only report the barrel button through hover button state.
+        // Prefer key events when the device delivers them so one click is not counted twice.
+        if (!stylusKeySeen && event.hasStylusPointer()) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_BUTTON_PRESS -> penButton.press()
+                MotionEvent.ACTION_BUTTON_RELEASE -> penButton.release()
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
+                    if (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0) penButton.press()
+                    else penButton.release()
+                MotionEvent.ACTION_HOVER_EXIT -> penButton.release()
+            }
+        }
+        return (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun MotionEvent.hasStylusPointer(): Boolean = (0 until pointerCount).any {
+        getToolType(it) == MotionEvent.TOOL_TYPE_STYLUS || getToolType(it) == MotionEvent.TOOL_TYPE_ERASER
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhoto, community: SocialRepository, seed: () -> Unit,
-    library: DraftLibrary, selectedDraft: String, selectDraft: (String?) -> Unit, togglePenOnly: () -> Unit) {
+    library: DraftLibrary, selectedDraft: String, penButton: PenButtonController,
+    selectDraft: (String?) -> Unit, togglePenOnly: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -164,6 +198,20 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     var showBrushPicker by rememberSaveable { mutableStateOf(false) }
     var showRgbPicker by rememberSaveable { mutableStateOf(false) }
+    var showPenWheel by rememberSaveable { mutableStateOf(false) }
+    var showPenButtonOptions by rememberSaveable { mutableStateOf(false) }
+    var singlePenAction by remember(studioSettings) {
+        mutableStateOf(readPenButtonAction(studioSettings, PenButtonGesture.Single))
+    }
+    var doublePenAction by remember(studioSettings) {
+        mutableStateOf(readPenButtonAction(studioSettings, PenButtonGesture.Double))
+    }
+    var triplePenAction by remember(studioSettings) {
+        mutableStateOf(readPenButtonAction(studioSettings, PenButtonGesture.Triple))
+    }
+    var holdPenAction by remember(studioSettings) {
+        mutableStateOf(readPenButtonAction(studioSettings, PenButtonGesture.Hold))
+    }
     var renamingLayer by remember { mutableStateOf<InkLayer?>(null) }
     var deletingLayer by remember { mutableStateOf<InkLayer?>(null) }
     val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: draft.layers.last()
@@ -406,6 +454,80 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         redo = redo - entry
     }
 
+    fun toggleSketch() {
+        if (photo == null) {
+            notify("Import a photo before showing a sketch.")
+            return
+        }
+        if (sketch == null) {
+            if (busy) {
+                notify("Wait for the current action to finish.")
+                return
+            }
+            updateSketch(draft.sketchWeight)
+            return
+        }
+        val showingSketch = draft.sketch && !draft.traceLines
+        autosave(draft.copy(sketch = !showingSketch, traceLines = false))
+    }
+
+    fun toggleTrace() {
+        if (photo == null) {
+            notify("Import a photo before making trace lines.")
+            return
+        }
+        if (busy) {
+            notify("Wait for the current action to finish.")
+            return
+        }
+        autosave(draft.copy(traceLines = !draft.traceLines))
+    }
+
+    fun cyclePen() {
+        val current = penWheelBrushes.indexOf(lastBrush).coerceAtLeast(0)
+        selectTool(penWheelBrushes[(current + 1) % penWheelBrushes.size])
+    }
+
+    fun setPenButtonAction(gesture: PenButtonGesture, action: PenButtonAction) {
+        savePenButtonAction(studioSettings, gesture, action)
+        when (gesture) {
+            PenButtonGesture.Single -> singlePenAction = action
+            PenButtonGesture.Double -> doublePenAction = action
+            PenButtonGesture.Triple -> triplePenAction = action
+            PenButtonGesture.Hold -> holdPenAction = action
+        }
+    }
+
+    val penButtonHandler = rememberUpdatedState<(PenButtonGesture) -> Unit> { gesture ->
+        if (showPenWheel) {
+            showPenWheel = false
+            return@rememberUpdatedState
+        }
+        val action = when (gesture) {
+            PenButtonGesture.Single -> singlePenAction
+            PenButtonGesture.Double -> doublePenAction
+            PenButtonGesture.Triple -> triplePenAction
+            PenButtonGesture.Hold -> holdPenAction
+        }
+        when (action) {
+            PenButtonAction.None -> Unit
+            PenButtonAction.ToggleSketch -> toggleSketch()
+            PenButtonAction.ToggleTrace -> toggleTrace()
+            PenButtonAction.NextBrush -> cyclePen()
+            PenButtonAction.PenWheel -> showPenWheel = true
+            PenButtonAction.Undo -> undoStroke()
+            PenButtonAction.Eraser -> selectTool(BrushTool.Eraser)
+            PenButtonAction.TogglePenOnly -> togglePenOnly()
+        }
+    }
+    DisposableEffect(penButton) {
+        penButton.onGesture = { gesture -> penButtonHandler.value(gesture) }
+        onDispose {
+            penButton.onGesture = null
+            penButton.cancel()
+        }
+    }
+
     fun addLayer() {
         if (busy) return
         val suffix = generateSequence(1) { it + 1 }.first { n -> draft.layers.none { it.name == "Layer $n" } }
@@ -473,6 +595,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         showPenHoverCursor = !showPenHoverCursor
                         studioSettings.edit().putBoolean(PEN_HOVER_CURSOR_PREF, showPenHoverCursor).apply()
                     }
+                    StudioMenuItem("Pen button gestures", close) { showPenButtonOptions = true }
                     StudioMenuItem("Check for updates", close, !busy && !penOnly) {
                         operation {
                             val update = withContext(Dispatchers.IO) { AppUpdates.check() }
@@ -717,6 +840,23 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     if (showBrushPicker) {
         BrushPicker(tool, select = { selectTool(it); showBrushPicker = false }, dismiss = { showBrushPicker = false })
+    }
+    if (showPenWheel) {
+        PenWheel(lastBrush,
+            choose = { selectTool(it); showPenWheel = false },
+            dismiss = { showPenWheel = false })
+    }
+    if (showPenButtonOptions) {
+        PenButtonOptions(
+            actions = mapOf(
+                PenButtonGesture.Single to singlePenAction,
+                PenButtonGesture.Double to doublePenAction,
+                PenButtonGesture.Triple to triplePenAction,
+                PenButtonGesture.Hold to holdPenAction
+            ),
+            choose = ::setPenButtonAction,
+            dismiss = { showPenButtonOptions = false }
+        )
     }
     if (showRgbPicker) {
         RgbColorPicker(
