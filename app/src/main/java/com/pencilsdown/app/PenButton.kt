@@ -43,8 +43,19 @@ internal fun savePenButtonAction(
     settings.edit().putString(penButtonPreference(gesture), action.name).apply()
 }
 
-/** Brushes offered by the pen wheel and by triple-click cycling. */
-internal val penWheelBrushes: List<BrushTool> = BrushTool.entries.filter { !it.isTemporaryTool }
+/** Curated brushes offered by the radial pen wheel and triple-click cycling. */
+internal val penWheelBrushes: List<BrushTool> = listOf(
+    BrushTool.Ballpoint,
+    BrushTool.FineNibFountain,
+    BrushTool.FineNibFountain2,
+    BrushTool.ObliqueNibFountain,
+    BrushTool.HorizontalFlatNibFountain,
+    BrushTool.VerticalFlatNibFountain,
+    BrushTool.FineNibFountainClassic,
+    BrushTool.GelPen,
+    BrushTool.Tattoo,
+    BrushTool.Fountain
+)
 
 /**
  * Turns stylus barrel-button presses into single, double, triple and hold gestures.

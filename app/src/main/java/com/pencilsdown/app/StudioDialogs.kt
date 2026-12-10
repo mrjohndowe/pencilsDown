@@ -312,16 +312,20 @@ private fun PenButtonActionRow(
 
 internal val BrushTool.icon: StudioGlyph
     get() = when (this) {
-        BrushTool.Ballpoint -> StudioGlyph.Ballpoint
+        BrushTool.Ballpoint, BrushTool.GelPen -> StudioGlyph.Ballpoint
         BrushTool.Tattoo -> StudioGlyph.Tattoo
-        BrushTool.Fountain -> StudioGlyph.Fountain
-        BrushTool.Graphite -> StudioGlyph.Graphite
-        BrushTool.SoftPencil -> StudioGlyph.SoftPencil
+        BrushTool.Fountain, BrushTool.FineNibFountain, BrushTool.FineNibFountain2,
+        BrushTool.ObliqueNibFountain, BrushTool.HorizontalFlatNibFountain,
+        BrushTool.VerticalFlatNibFountain, BrushTool.FineNibFountainClassic -> StudioGlyph.Fountain
+        BrushTool.Graphite, BrushTool.MechanicalPencil, BrushTool.Pencil4B,
+        BrushTool.Pencil8B, BrushTool.PencilH -> StudioGlyph.Graphite
+        BrushTool.SoftPencil, BrushTool.ColoredPencil, BrushTool.ColoredPencil2 -> StudioGlyph.SoftPencil
         BrushTool.Marker -> StudioGlyph.Marker
         BrushTool.Highlighter -> StudioGlyph.Highlighter
-        BrushTool.FineAirbrush -> StudioGlyph.FineAirbrush
-        BrushTool.SoftAirbrush -> StudioGlyph.SoftAirbrush
-        BrushTool.Shadow -> StudioGlyph.Shadow
+        BrushTool.FineAirbrush, BrushTool.Spray3, BrushTool.Spray, BrushTool.Soft -> StudioGlyph.FineAirbrush
+        BrushTool.SoftAirbrush, BrushTool.Solid -> StudioGlyph.SoftAirbrush
+        BrushTool.Shadow, BrushTool.Clouds, BrushTool.Cloud1 -> StudioGlyph.Shadow
+        BrushTool.Crayon, BrushTool.SoftCrayon -> StudioGlyph.SoftPencil
         BrushTool.Eraser -> StudioGlyph.Eraser
         BrushTool.Smudge -> StudioGlyph.Smudge
         BrushTool.Smear -> StudioGlyph.Smear
@@ -337,28 +341,43 @@ internal fun BrushPicker(selected: BrushTool, select: (BrushTool) -> Unit, dismi
                     Text("Brushes and tools", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     StudioIconButton(StudioGlyph.Close, "Close brushes", dismiss)
                 }
+                val groups = remember {
+                    BrushCategory.entries.map { category ->
+                        category to BrushTool.entries.filter { it.category == category }
+                    }.filter { it.second.isNotEmpty() }
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp), contentPadding = PaddingValues(bottom = 4.dp)) {
-                    items(BrushTool.entries, key = { it.name }) { tool ->
-                        val image = remember(tool) { brushSample(tool).asImageBitmap() }
-                        val active = tool == selected
-                        Surface(
-                            onClick = { select(tool) },
-                            modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
-                            shape = RoundedCornerShape(11.dp),
-                            color = if (active) colors.primary.copy(alpha = 0.12f) else colors.surface,
-                            border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
-                        ) {
-                            Row(
-                                Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                    for ((category, tools) in groups) {
+                        item(key = "category-${category.name}") {
+                            Text(
+                                category.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.primary,
+                                modifier = Modifier.padding(start = 7.dp, top = 8.dp, bottom = 2.dp)
+                            )
+                        }
+                        items(tools, key = { it.name }) { tool ->
+                            val image = remember(tool) { brushSample(tool).asImageBitmap() }
+                            val active = tool == selected
+                            Surface(
+                                onClick = { select(tool) },
+                                modifier = Modifier.fillMaxWidth().semantics { this.selected = active },
+                                shape = RoundedCornerShape(11.dp),
+                                color = if (active) colors.primary.copy(alpha = 0.12f) else colors.surface,
+                                border = BorderStroke(1.dp, if (active) colors.primary else colors.outlineVariant)
                             ) {
-                                StudioIcon(tool.icon)
-                                Column(Modifier.weight(1f)) {
-                                    Text(tool.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-                                    Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                Row(
+                                    Modifier.heightIn(min = 60.dp).padding(horizontal = 9.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StudioIcon(tool.icon)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tool.label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                                        Text(tool.description, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    }
+                                    Image(image, contentDescription = null, contentScale = ContentScale.Fit,
+                                        modifier = Modifier.size(width = 78.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
                                 }
-                                Image(image, contentDescription = null, contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(width = 78.dp, height = 31.dp).clip(RoundedCornerShape(5.dp)))
                             }
                         }
                     }

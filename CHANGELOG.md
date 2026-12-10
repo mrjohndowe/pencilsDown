@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.29
+
+- Added Pencils, Airbrushes, Markers, Crayons, and Pens categories to the brush picker.
+- Added six pencil types, seven pen types, six new airbrushes, and two crayons.
+
 ## 0.1.28
 
 - Photo trace lines now keep their original full detail at the starting 25% setting, and raising Detail adds finer lines than before.
