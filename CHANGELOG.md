@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.23
+
+- Fixed Pen only still pinning the screen and blocking Back; Android Back and Home work normally again.
+
 ## 0.1.22
 
 - Removed screen pinning and the Pen only Back override; Android Back and Home behave normally.
