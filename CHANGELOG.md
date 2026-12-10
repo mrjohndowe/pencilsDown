@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.25
+
+- Trace lines now use a Detail slider, so you can choose how much fine edge and texture detail is traced.
+- Brush size and opacity sliders snap to notches and show their current percentage.
+- The collapsed brush controls tab can be dragged anywhere on the canvas.
+
 ## 0.1.24
 
 - Added a Tattoo pen brush for crisp, even liner work.
