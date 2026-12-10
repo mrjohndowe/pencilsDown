@@ -50,6 +50,8 @@ class DraftStore(directory: File) {
             sketchWeight = quantizeSketchWeight(json.optDouble("sketchWeight", 0.0).toFloat()),
             traceLines = json.optBoolean("traceLines"),
             traceWeight = quantizeSketchWeight(json.optDouble("traceWeight", 0.0).toFloat()),
+            traceDetail = json.optDouble("traceDetail", 1.0).toFloat()
+                .let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
@@ -100,6 +102,7 @@ class DraftStore(directory: File) {
             json.name("sketchWeight").value(draft.sketchWeight.toDouble())
             json.name("traceLines").value(draft.traceLines)
             json.name("traceWeight").value(draft.traceWeight.toDouble())
+            json.name("traceDetail").value(draft.traceDetail.toDouble())
             json.name("traceOpacity").value(draft.traceOpacity.toDouble())
             json.endObject()
             json.flush()
@@ -176,10 +179,10 @@ internal class PhotoSketch(bitmap: Bitmap) {
 
 fun makeSketch(bitmap: Bitmap, weight: Float): Bitmap = PhotoSketch(bitmap).render(weight)
 
-internal class PhotoTrace(bitmap: Bitmap) {
+internal class PhotoTrace(bitmap: Bitmap, detail: Float = 1f) {
     private val width = bitmap.width
     private val height = bitmap.height
-    private val alpha = traceLineAlpha(bitmap.colorPixels(), width, height)
+    private val alpha = traceLineAlpha(bitmap.colorPixels(), width, height, detail)
 
     fun render(weight: Float): Bitmap? {
         if (alpha.none { it > 0 }) return null
@@ -194,7 +197,8 @@ internal class PhotoTrace(bitmap: Bitmap) {
     }
 }
 
-internal fun makeTraceLines(bitmap: Bitmap, weight: Float = 0f): Bitmap? = PhotoTrace(bitmap).render(weight)
+internal fun makeTraceLines(bitmap: Bitmap, weight: Float = 0f, detail: Float = 1f): Bitmap? =
+    PhotoTrace(bitmap, detail).render(weight)
 
 private fun Bitmap.colorPixels(): IntArray =
     IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }

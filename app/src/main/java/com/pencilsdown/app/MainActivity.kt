@@ -17,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,8 +33,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
@@ -49,6 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.roundToInt
 
 private const val RECENT_INK_LIMIT = 8
 private const val PEN_HOVER_CURSOR_PREF = "pen_hover_cursor"
@@ -164,10 +169,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val brushSizes = 0.003f..0.065f
     val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
-        SliderState(value = 0.009f, valueRange = brushSizes)
+        SliderState(value = 0.009f, steps = 9, valueRange = brushSizes)
     }
     val opacitySlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = 0f..1f)) {
-        SliderState(value = 1f)
+        SliderState(value = 1f, steps = 19)
     }
     val penOnly = LocalPenOnly.current
     val studioSettings = remember(context) { context.getSharedPreferences("studio_settings", Context.MODE_PRIVATE) }
@@ -193,6 +198,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var showLayers by rememberSaveable { mutableStateOf(true) }
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
+    var brushTabX by rememberSaveable { mutableFloatStateOf(0f) }
+    var brushTabY by rememberSaveable { mutableFloatStateOf(0f) }
     var showSketchWeight by rememberSaveable { mutableStateOf(false) }
     var showTraceControls by rememberSaveable { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdate?>(null) }
@@ -312,7 +319,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         val reference = photo ?: return@LaunchedEffect
         if (!draft.traceLines || traceOverlay != null) return@LaunchedEffect
         try {
-            val generated = withContext(Dispatchers.Default) { makeTraceLines(reference, draft.traceWeight) }
+            val generated = withContext(Dispatchers.Default) { makeTraceLines(reference, draft.traceWeight, draft.traceDetail) }
             if (photo !== reference || !draft.traceLines) return@LaunchedEffect
             if (generated == null) {
                 autosave(draft.copy(traceLines = false))
@@ -677,9 +684,32 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                 hide = { showBrushControls = false },
                                 modifier = brushPosition)
                         } else {
-                            Surface(brushPosition, shape = RoundedCornerShape(11.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 4.dp) {
-                                StudioIconButton(StudioGlyph.Settings, "Show brush controls", { showBrushControls = true })
+                            val density = LocalDensity.current
+                            val startX = with(density) { 6.dp.toPx() }
+                            val boxSize = with(density) { 48.dp.toPx() }
+                            val maxX = (with(density) { maxWidth.toPx() } - boxSize).coerceAtLeast(0f)
+                            val maxY = (with(density) { maxHeight.toPx() } - boxSize).coerceAtLeast(0f)
+                            val centerY = maxY / 2f
+                            Surface(
+                                Modifier.align(Alignment.TopStart)
+                                    .offset {
+                                        IntOffset(
+                                            (startX + brushTabX).coerceIn(0f, maxX).roundToInt(),
+                                            (centerY + brushTabY).coerceIn(0f, maxY).roundToInt()
+                                        )
+                                    }
+                                    .pointerInput(startX, maxX, centerY) {
+                                        detectDragGestures { change, drag ->
+                                            change.consume()
+                                            brushTabX = (brushTabX + drag.x).coerceIn(-startX, maxX - startX)
+                                            brushTabY = (brushTabY + drag.y).coerceIn(-centerY, centerY)
+                                        }
+                                    },
+                                shape = RoundedCornerShape(11.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 4.dp
+                            ) {
+                                StudioIconButton(StudioGlyph.Settings,
+                                    "Show brush controls. Drag to move.", { showBrushControls = true })
                             }
                         }
                         if (showLayers) {
@@ -743,7 +773,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                 if (!busy) autosave(draft.copy(traceLines = !draft.traceLines))
                             }
                             if (draft.traceLines && traceOverlay != null) {
-                                StudioMenuItem("Trace line thickness and opacity", close, !busy) {
+                                StudioMenuItem("Trace line detail and opacity", close, !busy) {
                                     showTraceControls = true
                                 }
                             }
@@ -816,10 +846,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val currentTrace = traceOverlay
     val tracePhoto = photo
     if (showTraceControls && draft.traceLines && tracePhoto != null && currentTrace != null) {
-        TraceControlsDialog(tracePhoto, currentTrace, draft.traceWeight, draft.traceOpacity,
-            apply = { weight, alpha, bitmap ->
+        TraceControlsDialog(tracePhoto, currentTrace, draft.traceWeight, draft.traceDetail, draft.traceOpacity,
+            apply = { detail, alpha, bitmap ->
                 traceOverlay = bitmap
-                autosave(draft.copy(traceWeight = weight, traceOpacity = alpha))
+                autosave(draft.copy(traceDetail = detail, traceOpacity = alpha))
                 showTraceControls = false
             }, dismiss = { showTraceControls = false })
     }

@@ -199,6 +199,22 @@ class DrawingTest {
         }
     }
 
+    @Test fun lowerTraceDetailHidesSmallFeatures() {
+        val width = 200
+        val height = 160
+        val colors = IntArray(width * height) { index ->
+            val x = index % width
+            val y = index / width
+            grayPixel(if (x in 95..104 && y in 75..84) 30 else 205)
+        }
+
+        val coarse = traceLineAlpha(colors, width, height, detail = 0f)
+        val detailed = traceLineAlpha(colors, width, height, detail = 1f)
+
+        assertArrayEquals(IntArray(colors.size), coarse)
+        assertTrue(detailed.count { it > 0 } > 0)
+    }
+
     @Test fun hidingTraceLinesRestoresThePreviousReference() {
         val photo = Draft(hasPhoto = true)
         val sketch = photo.copy(sketch = true, sketchWeight = 1.75f)
