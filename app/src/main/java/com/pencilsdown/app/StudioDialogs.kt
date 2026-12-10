@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -200,9 +202,114 @@ internal fun TraceControlsDialog(
     )
 }
 
+@Composable
+internal fun PenWheel(selected: BrushTool, choose: (BrushTool) -> Unit, dismiss: () -> Unit) {
+    StudioDialog(onDismissRequest = dismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shadowElevation = 12.dp
+        ) {
+            Box(Modifier.size(320.dp)) {
+                val tools = penWheelBrushes
+                val radius = 112f
+                tools.forEachIndexed { index, tool ->
+                    val angle = -Math.PI / 2 + index * 2 * Math.PI / tools.size
+                    Column(
+                        modifier = Modifier.align(Alignment.Center)
+                            .offset(x = (cos(angle) * radius - 30).dp, y = (sin(angle) * radius - 38).dp)
+                            .width(60.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            onClick = { choose(tool) },
+                            shape = CircleShape,
+                            color = if (tool == selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp,
+                                if (tool == selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.size(50.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                StudioIcon(tool.icon, tool.label)
+                            }
+                        }
+                        Text(tool.label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Pens", style = MaterialTheme.typography.titleMedium)
+                    TextButton(onClick = dismiss) { Text("Close") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PenButtonOptions(
+    actions: Map<PenButtonGesture, PenButtonAction>,
+    choose: (PenButtonGesture, PenButtonAction) -> Unit,
+    dismiss: () -> Unit
+) {
+    StudioAlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Pen button gestures") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Click the S Pen button once for sketch, twice for trace lines, three times to change pens, or hold it for the pen wheel. You can assign a different action to each gesture.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                for (gesture in PenButtonGesture.entries) {
+                    PenButtonActionRow(
+                        gesture,
+                        actions[gesture] ?: defaultPenButtonAction(gesture),
+                        choose
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text("Done") } }
+    )
+}
+
+@Composable
+private fun PenButtonActionRow(
+    gesture: PenButtonGesture,
+    action: PenButtonAction,
+    choose: (PenButtonGesture, PenButtonAction) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(gesture.label, style = MaterialTheme.typography.labelLarge)
+            Text(action.label, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            TextButton(onClick = { expanded = true }) { Text("Change") }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (option in PenButtonAction.entries) {
+                    DropdownMenuItem(
+                        text = { Text(option.label) },
+                        onClick = {
+                            choose(gesture, option)
+                            expanded = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 internal val BrushTool.icon: StudioGlyph
     get() = when (this) {
         BrushTool.Ballpoint -> StudioGlyph.Ballpoint
+        BrushTool.Tattoo -> StudioGlyph.Tattoo
         BrushTool.Fountain -> StudioGlyph.Fountain
         BrushTool.Graphite -> StudioGlyph.Graphite
         BrushTool.SoftPencil -> StudioGlyph.SoftPencil
