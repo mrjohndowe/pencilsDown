@@ -446,19 +446,25 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
 
     fun undoStroke() {
-        if (busy || !canUndo) return
-        val strokes = draft.strokes.toMutableList()
-        val removed = strokes.removeAt(selectedInkIndex)
+        // Read the current ink and layer here instead of the indexes captured by the last
+        // composition, so a second undo cannot remove at an index the list no longer has.
+        if (busy || recording) return
+        val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
+        if (layer.locked) return
+        val (strokes, entry) = removeLastStroke(draft.strokes, layer.id) ?: return
         autosave(draft.copy(strokes = strokes))
-        redo = redo + IndexedValue(selectedInkIndex, removed)
+        redo = redo + entry
     }
 
     fun redoStroke() {
-        val entry = selectedRedo ?: return
-        if (busy || !canRedo) return
-        val strokes = draft.strokes.toMutableList().apply { add(entry.index.coerceAtMost(size), entry.value) }
-        autosave(draft.copy(strokes = strokes))
-        redo = redo - entry
+        if (busy || recording) return
+        val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
+        if (layer.locked) return
+        val entryIndex = redo.indexOfLast { it.value.layerId == layer.id }
+        if (entryIndex < 0) return
+        val entry = redo[entryIndex]
+        autosave(draft.copy(strokes = insertRedoStroke(draft.strokes, entry)))
+        redo = redo.filterIndexed { index, _ -> index != entryIndex }
     }
 
     fun toggleSketch() {
