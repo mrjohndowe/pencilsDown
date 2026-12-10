@@ -167,14 +167,6 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var traceOverlay by remember(photo) { mutableStateOf<Bitmap?>(null) }
     val referenceMode = draft.referenceMode
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val brushSizes = 0.003f..0.065f
-    val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
-        SliderState(value = 0.009f, steps = 9, valueRange = brushSizes)
-    }
-    val opacitySlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = 0f..1f)) {
-        SliderState(value = 1f, steps = 19)
-    }
-    val penOnly = LocalPenOnly.current
     val studioSettings = remember(context) { context.getSharedPreferences("studio_settings", Context.MODE_PRIVATE) }
     var lastBrush by remember(studioSettings) {
         val saved = studioSettings.getString(LAST_BRUSH_PREF, null)
@@ -182,6 +174,17 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     var temporaryTool by rememberSaveable { mutableStateOf<BrushTool?>(null) }
     val tool = temporaryTool ?: lastBrush
+    val startBrushSetting = remember(studioSettings) {
+        studioSettings.savedBrushSetting(lastBrush) ?: DEFAULT_BRUSH_SETTING
+    }
+    val brushSizes = BRUSH_SIZE_RANGE
+    val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
+        SliderState(value = startBrushSetting.size, steps = 9, valueRange = brushSizes)
+    }
+    val opacitySlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = BRUSH_OPACITY_RANGE)) {
+        SliderState(value = startBrushSetting.opacity, steps = 19)
+    }
+    val penOnly = LocalPenOnly.current
     var showPenHoverCursor by remember(studioSettings) {
         mutableStateOf(studioSettings.getBoolean(PEN_HOVER_CURSOR_PREF, true))
     }
@@ -242,11 +245,20 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
 
     fun notify(message: String) { scope.launch { snack.showSnackbar(message) } }
     fun selectTool(next: BrushTool) {
+        if (next != tool) {
+            studioSettings.saveBrushSetting(tool, brushSetting(sizeSlider.value, opacitySlider.value))
+        }
         temporaryTool = next.takeIf { it.isTemporaryTool }
         if (!next.isTemporaryTool && lastBrush != next) {
             lastBrush = next
             studioSettings.edit().putString(LAST_BRUSH_PREF, next.name).apply()
         }
+        val saved = studioSettings.savedBrushSetting(next) ?: DEFAULT_BRUSH_SETTING
+        sizeSlider.value = saved.size
+        opacitySlider.value = saved.opacity
+    }
+    LaunchedEffect(tool, sizeSlider.value, opacitySlider.value) {
+        studioSettings.saveBrushSetting(tool, brushSetting(sizeSlider.value, opacitySlider.value))
     }
     fun chooseInk(ink: Int) {
         color = ink
@@ -750,7 +762,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                 StudioCommandStrip(buttonCount = 7) {
                     val painting = temporaryTool == null
                     StudioIconButton(lastBrush.icon, if (painting) "Brushes" else "Return to ${lastBrush.label}",
-                        { if (painting) showBrushPicker = true else temporaryTool = null }, active = painting)
+                        { if (painting) showBrushPicker = true else selectTool(lastBrush) }, active = painting)
                     StudioIconButton(StudioGlyph.Eraser, "Eraser", { selectTool(BrushTool.Eraser) },
                         active = tool == BrushTool.Eraser)
                     StudioIconButton(StudioGlyph.Smudge, "Smudge", { selectTool(BrushTool.Smudge) },
