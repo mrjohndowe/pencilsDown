@@ -1,8 +1,12 @@
 package com.pencilsdown.app
 
+import android.view.MotionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+
+// MotionEvent.TOOL_TYPE_PALM is hidden from the public test stubs; 5 is the platform value.
+private const val PALM_TOOL_TYPE = 5
 
 class PenInputTest {
     private val first = Contact(1, ContactKind.Finger)
@@ -77,6 +81,57 @@ class PenInputTest {
         assertEquals(listOf(TouchDelivery(TouchAction.Move, listOf(3))), input.advance(mixed, ContactChange.Move))
         assertEquals(listOf(TouchDelivery(TouchAction.Up, listOf(3), 3)), input.advance(mixed, ContactChange.Release, pen.id))
         assertTrue(input.advance(pair, ContactChange.Move).isEmpty())
+    }
+
+    @Test fun productionTouchKindsBlockFingersAndPalms() {
+        assertEquals(ContactKind.Pen, contactKindForTool(MotionEvent.TOOL_TYPE_STYLUS))
+        assertEquals(ContactKind.Pen, contactKindForTool(MotionEvent.TOOL_TYPE_ERASER))
+        assertEquals(ContactKind.Other, contactKindForTool(MotionEvent.TOOL_TYPE_FINGER))
+        assertEquals(ContactKind.Other, contactKindForTool(PALM_TOOL_TYPE))
+        assertEquals(ContactKind.Other, contactKindForTool(MotionEvent.TOOL_TYPE_MOUSE))
+    }
+
+    @Test fun singleFingerAndPalmNeverReachControls() {
+        val input = PenTouchSequence()
+        val finger = Contact(1, contactKindForTool(MotionEvent.TOOL_TYPE_FINGER))
+        val palm = Contact(2, contactKindForTool(PALM_TOOL_TYPE))
+
+        assertTrue(input.advance(listOf(finger), ContactChange.Press, finger.id).isEmpty())
+        assertTrue(input.advance(listOf(finger), ContactChange.Move).isEmpty())
+        assertTrue(input.advance(listOf(finger), ContactChange.Release, finger.id).isEmpty())
+        assertTrue(input.advance(listOf(palm), ContactChange.Press, palm.id).isEmpty())
+        assertTrue(input.advance(listOf(palm), ContactChange.Move).isEmpty())
+        assertTrue(input.advance(listOf(palm), ContactChange.Release, palm.id).isEmpty())
+    }
+
+    @Test fun threeFingerContactsNeverReachControls() {
+        val input = PenTouchSequence()
+        val fingers = (1..3).map { Contact(it, contactKindForTool(MotionEvent.TOOL_TYPE_FINGER)) }
+
+        for (finger in fingers) {
+            assertTrue(input.advance(fingers, ContactChange.Press, finger.id).isEmpty())
+        }
+        assertTrue(input.advance(fingers, ContactChange.Move).isEmpty())
+    }
+
+    @Test fun stylusReachesControlsAndTakesPriorityOverPalm() {
+        val input = PenTouchSequence()
+        val palm = Contact(1, contactKindForTool(PALM_TOOL_TYPE))
+        val stylus = Contact(3, contactKindForTool(MotionEvent.TOOL_TYPE_STYLUS))
+
+        assertTrue(input.advance(listOf(palm), ContactChange.Press, palm.id).isEmpty())
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Down, listOf(3), 3)),
+            input.advance(listOf(palm, stylus), ContactChange.Press, stylus.id)
+        )
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Move, listOf(3))),
+            input.advance(listOf(palm, stylus), ContactChange.Move)
+        )
+        assertEquals(
+            listOf(TouchDelivery(TouchAction.Up, listOf(3), 3)),
+            input.advance(listOf(palm, stylus), ContactChange.Release, stylus.id)
+        )
     }
 
     @Test fun tracksPenWithAPalmAlreadyOnTheScreen() {

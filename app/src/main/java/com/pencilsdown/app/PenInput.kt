@@ -32,18 +32,15 @@ internal class PenCanvasTransform {
 
     fun onEvent(event: MotionEvent) {
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL ||
-            event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.hasPenContact()) {
+            event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.pointerCount != 2 ||
+            event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER ||
+            event.getToolType(1) != MotionEvent.TOOL_TYPE_FINGER) {
             reset()
             return
         }
         val canvas = bounds ?: return
-        val fingers = (0 until event.pointerCount).filter { event.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
-        if (fingers.size != 2) {
-            reset()
-            return
-        }
-        val a = Offset(event.getX(fingers[0]), event.getY(fingers[0]))
-        val b = Offset(event.getX(fingers[1]), event.getY(fingers[1]))
+        val a = Offset(event.getX(0), event.getY(0))
+        val b = Offset(event.getX(1), event.getY(1))
         if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             gestureAllowed = canvas.contains(a) && canvas.contains(b)
             previous = null
@@ -154,12 +151,7 @@ internal class PenInputFilter {
             else -> null
         }
         val contacts = List(event.pointerCount) { index ->
-            val kind = when (event.getToolType(index)) {
-                MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> ContactKind.Pen
-                MotionEvent.TOOL_TYPE_FINGER -> ContactKind.Other
-                else -> ContactKind.Other
-            }
-            Contact(event.getPointerId(index), kind)
+            Contact(event.getPointerId(index), contactKindForTool(event.getToolType(index)))
         }
         for (delivery in sequence.advance(contacts, change, changed)) {
             send(event, delivery, forward)
@@ -218,6 +210,13 @@ internal class PenInputFilter {
             filtered.recycle()
         }
     }
+}
+
+// Finger and palm contacts intentionally stay out of the control tree. PenCanvasTransform
+// applies two-finger canvas gestures before this filter, so only the stylus reaches controls.
+internal fun contactKindForTool(toolType: Int): ContactKind = when (toolType) {
+    MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> ContactKind.Pen
+    else -> ContactKind.Other
 }
 
 private fun MotionEvent.isPenContact(index: Int): Boolean {
