@@ -199,6 +199,31 @@ class DrawingTest {
         }
     }
 
+    @Test fun brushFootprintMatchesMarkSizeAndNibShape() {
+        val ballpoint = brushFootprint(BrushTool.Ballpoint, 0.009f, 1000f, 1f)
+        assertEquals(9f, ballpoint.width, 0.001f)
+        assertEquals(9f, ballpoint.height, 0.001f)
+        assertEquals(0f, ballpoint.angle, 0f)
+
+        val tattoo = brushFootprint(BrushTool.Tattoo, 0.01f, 1000f, 2f)
+        assertEquals(18f, tattoo.width, 0.001f)
+
+        val fountain = brushFootprint(BrushTool.Fountain, 0.01f, 1000f, 1f)
+        assertEquals(14.5f, fountain.width, 0.001f)
+        assertEquals(3.48f, fountain.height, 0.001f)
+        assertEquals(-42f, fountain.angle, 0f)
+
+        val marker = brushFootprint(BrushTool.Marker, 0.01f, 1000f, 1f)
+        assertEquals(26.5f, marker.width, 0.001f)
+        assertEquals(12.72f, marker.height, 0.001f)
+        assertEquals(-58f, marker.angle, 0f)
+
+        val highlighter = brushFootprint(BrushTool.Highlighter, 0.01f, 1000f, 1f)
+        assertEquals(41f, highlighter.width, 0.001f)
+        assertEquals(15.17f, highlighter.height, 0.001f)
+        assertEquals(78f, highlighter.angle, 0f)
+    }
+
     @Test fun lowerTraceDetailHidesSmallFeatures() {
         val width = 200
         val height = 160

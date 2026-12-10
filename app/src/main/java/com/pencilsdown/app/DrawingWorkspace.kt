@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke as OutlineStroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -625,12 +626,42 @@ internal fun DrawingPad(
                     Canvas(Modifier.matchParentSize().graphicsLayer()) {
                         val center = penHover.value
                         if (center != Offset.Unspecified) {
-                            val radius = (brush * tool.scale * size.width * zoom / 4f)
-                                .coerceIn(3.dp.toPx(), 12.dp.toPx())
-                            drawCircle(Color.Black, radius, center, style = OutlineStroke(2.dp.toPx()))
-                            drawCircle(Color.White, radius, center, style = OutlineStroke(0.8.dp.toPx()))
-                            drawCircle(Color.Black, 1.5.dp.toPx(), center)
-                            drawCircle(Color.White, 0.75.dp.toPx(), center)
+                            val footprint = brushFootprint(tool, brush, size.width, zoom)
+                            val radius = footprint.width / 2f
+                            if (radius > 0f) {
+                                val outline = (radius * 0.16f).coerceIn(0.8f, 2.dp.toPx())
+                                val inner = (outline * 0.45f).coerceAtLeast(0.5f)
+                                val dark = Color.Black.copy(alpha = 0.88f)
+                                val light = Color.White.copy(alpha = 0.95f)
+                                fun outlineShape(width: Float, height: Float, oval: Boolean) {
+                                    val topLeft = Offset(center.x - width / 2f, center.y - height / 2f)
+                                    val shape = Size(width, height)
+                                    if (oval) {
+                                        drawOval(dark, topLeft, shape, style = OutlineStroke(outline))
+                                        drawOval(light, topLeft, shape, style = OutlineStroke(inner))
+                                    } else {
+                                        val corners = CornerRadius(height * 0.15f)
+                                        drawRoundRect(dark, topLeft, shape, corners,
+                                            style = OutlineStroke(outline))
+                                        drawRoundRect(light, topLeft, shape, corners,
+                                            style = OutlineStroke(inner))
+                                    }
+                                }
+                                if (footprint.angle != 0f) {
+                                    rotate(footprint.angle, center) {
+                                        outlineShape(footprint.width, footprint.height, footprint.oval)
+                                    }
+                                } else {
+                                    outlineShape(footprint.width, footprint.height, footprint.oval)
+                                }
+                                if (tool.sprayFalloff != null || tool == BrushTool.Shadow) {
+                                    drawCircle(dark, radius * 0.55f, center,
+                                        style = OutlineStroke(outline * 0.75f))
+                                }
+                                val centerDot = (radius * 0.14f).coerceIn(0.6f, 1.2.dp.toPx())
+                                drawCircle(Color.Black, centerDot, center)
+                                drawCircle(Color.White, centerDot * 0.5f, center)
+                            }
                         }
                     }
                 }
