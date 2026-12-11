@@ -41,6 +41,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.pencilsdown.app.social.LocalSocialRepository
 import com.pencilsdown.app.social.Post
 import com.pencilsdown.app.social.SocialRepository
@@ -101,12 +104,35 @@ class MainActivity : ComponentActivity() {
                                 store, loadedDraft, photos, community, community::installExamples, library, selected,
                                 penButton = penButton,
                                 selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
-                                togglePenOnly = { penOnly = !penOnly }
+                                togglePenOnly = {
+                                    penOnly = !penOnly
+                                    applyPenOnlySystemBars()
+                                }
                             )
                         }
                     }
                 }
             }
+        }
+        applyPenOnlySystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyPenOnlySystemBars()
+    }
+
+    // The system navigation bar lives outside the app window, so palm touches reach it
+    // before Pen only filtering can. Hide the bars while drawing; a swipe reveals them
+    // again, keeping deliberate Back and Home available.
+    private fun applyPenOnlySystemBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (penOnly) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
