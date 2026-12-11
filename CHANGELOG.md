@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.33
+
+- Pen only now hides the system navigation and status bars while drawing, so a palm can no longer leave the app through Home or open the notification shade. Swipe to reveal the bars when you need them.
+
 ## 0.1.32
 
 - Each brush and tool now remembers its own size and opacity, restored when you switch back and across sessions.
