@@ -75,11 +75,13 @@ class MainActivity : ComponentActivity() {
     private val penTransform = PenCanvasTransform()
     private val penButton = PenButtonController()
     private var stylusKeySeen = false
+    private var appPinnedForPenMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_PencilsDown)
         super.onCreate(savedInstanceState)
         penOnly = savedInstanceState?.getBoolean("penOnly") ?: false
+        appPinnedForPenMode = savedInstanceState?.getBoolean("appPinnedForPenMode") ?: false
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(0xff15161e.toInt()))
         val library = DraftLibrary(this)
         val community = LocalSocialRepository(this)
@@ -104,8 +106,15 @@ class MainActivity : ComponentActivity() {
                                 store, loadedDraft, photos, community, community::installExamples, library, selected,
                                 penButton = penButton,
                                 selectDraft = { id -> selected = if (id == null) library.newDrawing() else library.open(id) },
-                                togglePenOnly = {
-                                    penOnly = !penOnly
+                                togglePenOnly = { enabled, pin ->
+                                    if (enabled && pin) {
+                                        runCatching { startLockTask() }.onSuccess { appPinnedForPenMode = true }
+                                    }
+                                    if (!enabled && appPinnedForPenMode) {
+                                        runCatching { stopLockTask() }
+                                        appPinnedForPenMode = false
+                                    }
+                                    penOnly = enabled
                                     applyPenOnlySystemBars()
                                 }
                             )
@@ -138,6 +147,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("penOnly", penOnly)
+        outState.putBoolean("appPinnedForPenMode", appPinnedForPenMode)
         super.onSaveInstanceState(outState)
     }
 
@@ -183,7 +193,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhoto, community: SocialRepository, seed: () -> Unit,
     library: DraftLibrary, selectedDraft: String, penButton: PenButtonController,
-    selectDraft: (String?) -> Unit, togglePenOnly: () -> Unit) {
+    selectDraft: (String?) -> Unit, togglePenOnly: (Boolean, Boolean) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
@@ -226,6 +236,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
     var showLayers by rememberSaveable { mutableStateOf(true) }
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
+    var showPenModeDialog by rememberSaveable { mutableStateOf(false) }
+    var pinAppOnEntry by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
     var brushTabX by rememberSaveable { mutableFloatStateOf(0f) }
     var brushTabY by rememberSaveable { mutableFloatStateOf(0f) }
@@ -568,7 +580,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             PenButtonAction.PenWheel -> showPenWheel = true
             PenButtonAction.Undo -> undoStroke()
             PenButtonAction.Eraser -> selectTool(BrushTool.Eraser)
-            PenButtonAction.TogglePenOnly -> togglePenOnly()
+            PenButtonAction.TogglePenOnly -> if (penOnly) togglePenOnly(false, false) else showPenModeDialog = true
         }
     }
     DisposableEffect(penButton) {
@@ -601,8 +613,9 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         autosave(draft.copy(layers = next))
     }
 
-    BackHandler(enabled = tab != 0 || focusCanvas || showLayers) {
+    BackHandler(enabled = penOnly || tab != 0 || focusCanvas || showLayers) {
         when {
+            penOnly -> togglePenOnly(false, false)
             tab != 0 -> tab = 0
             focusCanvas -> focusCanvas = false
             showLayers -> showLayers = false
@@ -627,8 +640,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     ) { insets ->
         val screen = Modifier.padding(insets).fillMaxSize()
         if (tab == 0) {
-            Column(screen.background(StudioMat)) {
-                StudioHeader(
+            Column((if (penOnly) Modifier.fillMaxSize() else screen).background(StudioMat)) {
+                if (!penOnly) StudioHeader(
                     canUndo = canUndo, canRedo = canRedo, canOpenDrafts = !busy && !recording,
                     layersOpen = showLayers && !focusCanvas, focused = focusCanvas,
                     openDrafts = { showingDrafts = true }, undo = ::undoStroke, redo = ::redoStroke,
@@ -710,7 +723,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
                         opacity = opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse,
-                        preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null, focused = focusCanvas,
+                        preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null,
+                        focused = focusCanvas || penOnly,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
                             val leavesMark = !stroke.tool.dragsInk || (stroke.points.size > 1 && stroke.opacity > 0f)
@@ -720,7 +734,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             }
                         }
                     )
-                    if (!focusCanvas) {
+                    if (!focusCanvas && !penOnly) {
                         val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
@@ -769,9 +783,15 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             )
                         }
                     }
+                    if (penOnly) {
+                        Surface(Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)) {
+                            StudioIconButton(StudioGlyph.Pen, "Exit Pen mode", { togglePenOnly(false, false) }, active = true)
+                        }
+                    }
                 }
 
-                if (lesson) {
+                if (lesson && !penOnly) {
                     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -785,7 +805,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     }
                 }
 
-                StudioCommandStrip(buttonCount = 7) {
+                if (!penOnly) StudioCommandStrip(buttonCount = 7) {
                     val painting = temporaryTool == null
                     StudioIconButton(lastBrush.icon, if (painting) "Brushes" else "Return to ${lastBrush.label}",
                         { if (painting) showBrushPicker = true else selectTool(lastBrush) }, active = painting)
@@ -793,8 +813,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         active = tool == BrushTool.Eraser)
                     StudioIconButton(StudioGlyph.Smudge, "Smudge", { selectTool(BrushTool.Smudge) },
                         active = tool == BrushTool.Smudge)
-                    StudioIconButton(StudioGlyph.Pen, if (penOnly) "Turn off Pen only" else "Turn on Pen only",
-                        togglePenOnly, active = penOnly)
+                    StudioIconButton(StudioGlyph.Pen, "Enter Pen mode", { showPenModeDialog = true })
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (photo != null) {
@@ -1045,6 +1064,31 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                 )
             },
             confirmButton = { TextButton(onClick = { lessonVideo = false }) { Text("Back to drawing") } })
+    }
+    if (showPenModeDialog) {
+        StudioAlertDialog(
+            onDismissRequest = { showPenModeDialog = false },
+            title = { Text("Enter Pen mode") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("The canvas will fill the screen and ignore finger taps.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = pinAppOnEntry, onCheckedChange = { pinAppOnEntry = it })
+                        Text("Pin the app while drawing")
+                    }
+                    if (pinAppOnEntry) {
+                        Text("Android may ask you to confirm screen pinning. Exit Pen mode with the on-screen pen button to unpin.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showPenModeDialog = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPenModeDialog = false
+                    togglePenOnly(true, pinAppOnEntry)
+                }) { Text("Start Pen mode") }
+            })
     }
     if (captionDialog) {
         PostDrawingDialog(dismiss = { captionDialog = false }) { caption, nsfw ->
