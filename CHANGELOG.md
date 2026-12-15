@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.35
+
+- Kept the Fade brush and added a separate Fade Tool for lightening existing ink, with independent radius and strength and layer undo/redo.
+- Pen Mode keeps all menus and controls available, blocks finger drawing, supports two-finger zoom, pan and rotation, and offers optional Android screen pinning.
+- Added full-workspace Fit Screen, rectangular canvas presets with previews and custom dimensions, preserving existing artwork when resizing.
+- Added persistent reference image, trace and drawing visibility controls and reference opacity without removing imported photos.
+
 ## 0.1.34
 
 - Added the Fade brush, which fades strokes from opaque to transparent.

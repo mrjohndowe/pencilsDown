@@ -7,6 +7,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawingTest {
+    @Test fun fadeToolDoesNotReplaceFadeBrush() {
+        assertTrue(BrushTool.FadeMarks.isTemporaryTool)
+        assertTrue(!BrushTool.Fade.isTemporaryTool)
+        assertEquals(0.35f, defaultBrushSetting(BrushTool.FadeMarks).opacity, 0f)
+        val ink = Stroke(1, 0.02f, listOf(Dot(0.2f, 0.2f)))
+        val fade = ink.copy(tool = BrushTool.FadeMarks, opacity = 0.4f)
+        val (restored, removed) = requireNotNull(removeLastStroke(listOf(ink, fade), BASE_LAYER_ID))
+        assertEquals(listOf(ink), restored)
+        assertEquals(listOf(ink, fade), insertRedoStroke(restored, removed))
+    }
+
+    @Test fun resizingPaperFitsInkAndReferenceTogether() {
+        val ink = Stroke(1, 0.02f, listOf(Dot(0f, 0f), Dot(1f, 1f)))
+        val original = Draft(strokes = listOf(ink), hasPhoto = true)
+        val resized = original.resizePaper(CanvasDimensions(1080, 1920))
+        assertEquals(1080, resized.canvasWidth)
+        assertEquals(1920, resized.canvasHeight)
+        assertEquals(0.5625f, resized.referenceWidth, 0.00001f)
+        assertEquals(0.5625f, resized.referenceHeight, 0.00001f)
+        assertEquals(0.21875f, resized.strokes.single().points.first().x, 0.00001f)
+        assertEquals(0.01125f, resized.strokes.single().width, 0.00001f)
+        assertEquals(ink, original.strokes.single())
+    }
+
+    @Test fun referenceAndTraceVisibilityAreIndependent() {
+        val draft = Draft(hasPhoto = true, traceLines = true)
+        val hidden = draft.copy(referenceVisible = false)
+        assertTrue(hidden.hasPhoto)
+        assertTrue(hidden.traceLines)
+        assertTrue(!hidden.referenceVisible)
+    }
+
     @Test fun traceThicknessPreservesOriginalAlpha() {
         val alpha = intArrayOf(0, 0, 200, 0, 0)
         assertArrayEquals(alpha, thickenTrace(alpha, 5, 1, 0f))
@@ -63,7 +95,7 @@ class DrawingTest {
                 "Horizontal Flat Nib Fountain Pen", "Vertical Flat Nib Fountain Pen",
                 "Fine nib fountain pen", "Gel Pen"
             ),
-            BrushCategory.Tools to listOf("Fade", "Eraser", "Smudge", "Smear")
+            BrushCategory.Tools to listOf("Fade", "Fade Tool", "Eraser", "Smudge", "Smear")
         )
         for ((category, labels) in requested) {
             for (label in labels) {

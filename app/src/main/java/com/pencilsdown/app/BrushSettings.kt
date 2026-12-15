@@ -8,6 +8,8 @@ internal val BRUSH_OPACITY_RANGE = 0f..1f
 internal data class BrushSetting(val size: Float, val opacity: Float)
 
 internal val DEFAULT_BRUSH_SETTING = BrushSetting(size = 0.009f, opacity = 1f)
+internal fun defaultBrushSetting(tool: BrushTool): BrushSetting =
+    if (tool == BrushTool.FadeMarks) BrushSetting(0.018f, 0.35f) else DEFAULT_BRUSH_SETTING
 
 /** Keeps saved values usable even if a preference came from an older or broken build. */
 internal fun brushSetting(size: Float, opacity: Float): BrushSetting = BrushSetting(

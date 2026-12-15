@@ -53,7 +53,7 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
                     val committed = if (pending == null) layer else layer.subList(0, layer.lastIndex)
                     drawCachedLayer(canvas, id, committed, size, active = pending)
                 }
-                layer.any { it.tool == BrushTool.Eraser } -> {
+                layer.any { it.tool == BrushTool.Eraser || it.tool == BrushTool.FadeMarks } -> {
                     val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
                     paintStrokes(canvas, layer, size, erase)
                     canvas.restoreToCount(checkpoint)

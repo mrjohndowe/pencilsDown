@@ -59,8 +59,8 @@ internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
 }
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
-suspend fun exportInkVideo(
-    strokes: List<Stroke>, output: File, layerOrder: List<String>, drawingActive: StateFlow<Boolean>
+internal suspend fun exportInkVideo(
+    strokes: List<Stroke>, output: File, layerOrder: List<String>, drawingActive: StateFlow<Boolean>, dimensions: CanvasDimensions = CanvasDimensions(SIZE, SIZE)
 ) = withContext(timeLapseDispatcher) {
     val coroutine = currentCoroutineContext()
     val replay = strokes.filter { it.points.isNotEmpty() }
@@ -68,11 +68,14 @@ suspend fun exportInkVideo(
     val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
     val framePoints = timeLapseFramePoints(replay)
     require(framePoints.isNotEmpty())
-    val bitmap = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888)
+    // Align encoder dimensions while maintaining the selected paper ratio as closely as possible.
+    val width = ((SIZE * dimensions.widthFraction / 16).toInt().coerceAtLeast(1)) * 16
+    val height = ((SIZE * dimensions.heightFraction / 16).toInt().coerceAtLeast(1)) * 16
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    val pixels = IntArray(SIZE * SIZE)
-    val lumaRow = ByteArray(SIZE)
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, SIZE, SIZE).apply {
+    val pixels = IntArray(width * height)
+    val lumaRow = ByteArray(width)
+    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         setInteger(MediaFormat.KEY_BIT_RATE, 1_800_000)
         setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
@@ -109,10 +112,12 @@ suspend fun exportInkVideo(
                         canvas.drawColor(PAPER)
                         val frameInk = inkFrame(replay, framePoints[frame])
                         val partial = frameInk.lastOrNull()?.takeUnless { it === replay[frameInk.lastIndex] }
-                        inkRenderer.draw(canvas, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, SIZE.toFloat(), partial)
-                        bitmap.getPixels(pixels, 0, SIZE, 0, 0, SIZE, SIZE)
-                        requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels, lumaRow) }
-                        codec.queueInputBuffer(input, 0, SIZE * SIZE * 3 / 2, pts, 0)
+                        canvas.paperSquare(width.toFloat(), height.toFloat()) { paper, edge ->
+                            inkRenderer.draw(paper, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, edge, partial)
+                        }
+                        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+                        requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels, lumaRow, width, height) }
+                        codec.queueInputBuffer(input, 0, width * height * 3 / 2, pts, 0)
                     }
                     frame++
                     lastProgress = android.os.SystemClock.elapsedRealtime()
@@ -150,7 +155,7 @@ suspend fun exportInkVideo(
     }
 }
 
-private fun writeYuv(image: Image, pixels: IntArray, lumaRow: ByteArray) {
+private fun writeYuv(image: Image, pixels: IntArray, lumaRow: ByteArray, width: Int, height: Int) {
     check(image.format == ImageFormat.YUV_420_888)
     val planes = image.planes
     val luma = planes[0]
@@ -164,10 +169,10 @@ private fun writeYuv(image: Image, pixels: IntArray, lumaRow: ByteArray) {
     val vStride = v.rowStride
     val uPixelStride = u.pixelStride
     val vPixelStride = v.pixelStride
-    for (y in 0 until SIZE) {
+    for (y in 0 until height) {
         val hasChroma = y % 2 == 0
-        for (x in 0 until SIZE) {
-            val color = pixels[y * SIZE + x]
+        for (x in 0 until width) {
+            val color = pixels[y * width + x]
             val r = color shr 16 and 255
             val g = color shr 8 and 255
             val b = color and 255

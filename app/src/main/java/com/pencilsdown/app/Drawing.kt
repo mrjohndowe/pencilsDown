@@ -140,12 +140,13 @@ enum class BrushTool(
     ),
     // Tools
     Fade("Fade", "Fades from opaque to transparent", 1.8f, 255, true, BrushCategory.Tools),
+    FadeMarks("Fade Tool", "Lightens existing ink on the selected layer", 3.2f, 255, true, BrushCategory.Tools),
     Eraser("Eraser", "Removes ink", 2.8f, 255, false, BrushCategory.Tools),
     Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false, BrushCategory.Tools),
     Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false, BrushCategory.Tools);
 
     val dragsInk: Boolean get() = this == Smudge || this == Smear
-    val isTemporaryTool: Boolean get() = this == Eraser || this == Smudge
+    val isTemporaryTool: Boolean get() = this == Eraser || this == Smudge || this == FadeMarks
 }
 
 internal data class BrushFootprint(val width: Float, val height: Float, val angle: Float, val oval: Boolean)
@@ -198,7 +199,14 @@ data class Draft(
     val traceLines: Boolean = false,
     val traceWeight: Float = 0f,
     val traceDetail: Float = DEFAULT_TRACE_DETAIL,
-    val traceOpacity: Float = 1f
+    val traceOpacity: Float = 1f,
+    val referenceVisible: Boolean = true,
+    val referenceOpacity: Float = 1f,
+    val drawingVisible: Boolean = true,
+    val canvasWidth: Int = 0,
+    val canvasHeight: Int = 0,
+    val referenceWidth: Float = 1f,
+    val referenceHeight: Float = 1f
 ) {
     internal val referenceMode: ReferenceMode
         get() = when {
@@ -249,6 +257,16 @@ internal fun paintStrokes(canvas: Canvas, strokes: List<Stroke>, size: Float, er
         paint.color = stroke.color
         val coverage = (stroke.opacity.coerceIn(0f, 1f) * 255).roundToInt()
         if (tool.dragsInk || (tool != BrushTool.Eraser && coverage == 0)) continue
+        if (tool == BrushTool.FadeMarks) {
+            // Destination-out affects only existing pixels of the isolated ink layer.
+            val fade = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.BLACK
+                alpha = coverage
+                xfermode = PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+            }
+            canvas.drawPath(pressureStrokePath(stroke.points, size, width), fade)
+            continue
+        }
         if (stroke.renderVersion >= CURRENT_BRUSH_RENDERING && paintSpecialBrush(canvas, stroke, size, width)) continue
         if (tool.sprayFalloff != null) {
             val checkpoint = if (coverage < 255) canvas.saveLayerAlpha(0f, 0f, size, size, coverage) else null

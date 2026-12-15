@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,6 +63,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.sin
 
 internal val StudioMat = Color(0xff32343e)
 private val StudioChrome = Color(0xff1f2028)
@@ -97,6 +100,7 @@ internal enum class StudioGlyph(val path: String) {
     Layers("M12 3 L21 8 L12 13 L3 8 Z M3 12 L12 17 L21 12 M3 16 L12 21 L21 16"),
     More("M12 5 V6 M12 11.5 V12.5 M12 18 V19"),
     Brush("M20 4 C21 5 21 7 20 8 L11 17 L7 13 L16 4 C17 3 19 3 20 4 Z M7 13 C4 13 5 17 3 19 C6 20 9 20 11 17"),
+    FadeMarks("M12 3 C9 8 5 12 5 16 A7 7 0 0 0 19 16 C19 12 15 8 12 3 Z M8 16 H16"),
     Eraser("M4 13 L12.5 4.5 L20 12 L12 20 H9 Z M8 9 L16 17 M12 20 H21"),
     Guide("M4 5 H20 V19 H4 Z M4 16 L8 12 L12 16 L16 11 L20 15 M9 8 V9"),
     Record("M12 4 C16.4 4 20 7.6 20 12 C20 16.4 16.4 20 12 20 C7.6 20 4 16.4 4 12 C4 7.6 7.6 4 12 4 Z M12 10 V14"),
@@ -285,7 +289,7 @@ private fun RailSlider(state: SliderState, height: Dp, label: String) {
 @Composable
 internal fun BrushControls(
     size: SliderState, opacity: SliderState, ink: Int, availableHeight: Dp, setInk: (Int) -> Unit,
-    openRgb: () -> Unit, hide: () -> Unit, modifier: Modifier = Modifier
+    openRgb: () -> Unit, hide: () -> Unit, modifier: Modifier = Modifier, fading: Boolean = false
 ) {
     val sliderHeight = ((availableHeight - 162.dp) / 2).coerceIn(48.dp, 132.dp)
     val colors = MaterialTheme.colorScheme
@@ -298,14 +302,14 @@ internal fun BrushControls(
             modifier = Modifier.verticalScroll(rememberScrollState()).padding(top = 9.dp, bottom = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text("Size", style = MaterialTheme.typography.labelSmall)
+            Text(if (fading) "Radius" else "Size", style = MaterialTheme.typography.labelSmall)
             Text("${size.percent()}%", style = MaterialTheme.typography.labelSmall,
                 color = colors.primary)
-            RailSlider(size, sliderHeight, "Brush size")
-            Text("Opacity", style = MaterialTheme.typography.labelSmall)
-            Text("${opacity.percent()}%", style = MaterialTheme.typography.labelSmall,
+            RailSlider(size, sliderHeight, if (fading) "Fade radius" else "Brush size")
+            Text(if (fading) "Strength" else "Opacity", style = MaterialTheme.typography.labelSmall)
+            Text("${if (fading) opacity.percent().coerceAtLeast(1) else opacity.percent()}%", style = MaterialTheme.typography.labelSmall,
                 color = colors.primary)
-            RailSlider(opacity, sliderHeight, "Ink opacity")
+            RailSlider(opacity, sliderHeight, if (fading) "Fade strength" else "Ink opacity")
             StudioPopup(anchor = { open ->
                 IconButton(onClick = open, modifier = Modifier.semantics {
                     contentDescription = "Ink color"
@@ -436,9 +440,10 @@ private fun LayerTile(
 internal fun DrawingPad(
     modifier: Modifier,
     draft: Draft, inkByLayer: Map<String, List<Stroke>>, step: Int,
-    reference: Bitmap?, referenceAlpha: Int, ink: Int, brush: Float, enabled: Boolean,
+    reference: Bitmap?, referenceAlpha: Int, trace: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, preparingTraceLines: Boolean, focused: Boolean,
+    allowZoom: Boolean, allowPan: Boolean, allowRotation: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val gesture by rememberUpdatedState(onGestureActive)
@@ -446,48 +451,51 @@ internal fun DrawingPad(
     val liveStroke = remember { mutableStateOf<Stroke?>(null, referentialEqualityPolicy()) }
     val hoverEnabled = penOnly && enabled && showPenHoverCursor
     val penHover = remember(hoverEnabled) { mutableStateOf(Offset.Unspecified) }
-    val guide = if (draft.referenceMode == ReferenceMode.Trace) "" else draft.guide
-    val visibleLayers = remember(draft.layers) { draft.layers.filter { it.visible } }
+    val visibleLayers = remember(draft.layers, draft.drawingVisible) { draft.layers.filter { it.visible && draft.drawingVisible } }
     val rasterEdgeLimit = remember(visibleLayers, inkByLayer) {
         val inkLayers = visibleLayers.count { it.id in inkByLayer }.coerceAtLeast(1)
         // Each layer can hold its saved raster, a drag preview, and scratch pixels.
         sqrt(EDITOR_INK_CACHE_PIXELS.toFloat() / (inkLayers * 3)).toInt().coerceAtLeast(1)
     }
-    var zoom by rememberSaveable { mutableFloatStateOf(1f) }
+    val paper = draft.dimensions
+    var zoom by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(1f) }
     val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
-    var panX by rememberSaveable { mutableFloatStateOf(0f) }
-    var panY by rememberSaveable { mutableFloatStateOf(0f) }
-    var edge by remember { mutableIntStateOf(0) }
+    var panX by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
+    var panY by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
+    var angle by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
+    var viewport by remember { mutableStateOf(Size.Zero) }
 
-    fun transform(target: Float, pivot: Offset, delta: Offset = Offset.Zero) {
-        if (edge <= 0) return
+    fun rotated(point: Offset, degrees: Float): Offset {
+        val radians = degrees * Math.PI / 180
+        val c = cos(radians).toFloat()
+        val s = sin(radians).toFloat()
+        return Offset(point.x * c - point.y * s, point.x * s + point.y * c)
+    }
+
+    fun transform(target: Float, pivot: Offset, delta: Offset = Offset.Zero, turn: Float = 0f) {
+        if (viewport.width <= 0f || viewport.height <= 0f) return
         val next = target.coerceIn(1f, 6f)
-        val ratio = next / zoom
-        val limit = 1f - next
-        panX = ((panX - pivot.x / edge) * ratio + (pivot.x + delta.x) / edge).coerceIn(limit, 0f)
-        panY = ((panY - pivot.y / edge) * ratio + (pivot.y + delta.y) / edge).coerceIn(limit, 0f)
+        val center = Offset(viewport.width / 2f, viewport.height / 2f)
+        val oldPan = Offset(panX * viewport.width, panY * viewport.height)
+        val anchor = pivot - center - oldPan
+        val newPan = pivot + delta - center - rotated(anchor * (next / zoom), turn)
+        angle = (angle + turn) % 360f
+        val limit = if (angle == 0f) (next - 1f) / 2f else next
+        panX = (newPan.x / viewport.width).coerceIn(-limit, limit)
+        panY = (newPan.y / viewport.height).coerceIn(-limit, limit)
         zoom = next
     }
 
-    val penTransform = LocalPenTransform.current
-    SideEffect {
-        penTransform?.transform = if (penOnly) { ratio, pivot, delta -> transform(zoom * ratio, pivot, delta) } else null
-    }
-    DisposableEffect(penTransform) {
-        onDispose {
-            penTransform?.bounds = null
-            penTransform?.transform = null
-            penTransform?.reset()
-        }
-    }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
-        val side = (minOf(maxWidth, maxHeight) - 8.dp).coerceAtLeast(0.dp)
-        val shape = RoundedCornerShape(5.dp)
-        if (side > 0.dp) {
-            Box(Modifier.size(side).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
+        val roomWidth = maxWidth
+        val roomHeight = maxHeight
+        val width = minOf(roomWidth, roomHeight * paper.aspect)
+        val height = width / paper.aspect
+        val shape = RoundedCornerShape(3.dp)
+        if (width > 0.dp && height > 0.dp) {
+            Box(Modifier.size(width, height).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
-                .onSizeChanged { edge = it.width }
-                .onGloballyPositioned { penTransform?.bounds = it.boundsInWindow() }
+                .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                 .pointerInput(hoverEnabled) {
                     if (!hoverEnabled) return@pointerInput
                     awaitPointerEventScope {
@@ -500,16 +508,20 @@ internal fun DrawingPad(
                         }
                     }
                 }
-                .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity) {
+                .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity, paper, allowZoom, allowPan, allowRotation) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
                         fun dot(change: PointerInputChange): Dot {
                             val position = change.position
                             val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else 1f
+                            val center = Offset(size.width / 2f, size.height / 2f)
+                            val pan = Offset(panX * size.width, panY * size.height)
+                            val local = rotated(position - center - pan, -angle) / zoom
+                            val edge = maxOf(size.width, size.height).toFloat()
                             return Dot(
-                                ((position.x / size.width - panX) / zoom).coerceIn(0f, 1f),
-                                ((position.y / size.height - panY) / zoom).coerceIn(0f, 1f),
+                                0.5f + local.x.coerceIn(-center.x, center.x) / edge,
+                                0.5f + local.y.coerceIn(-center.y, center.y) / edge,
                                 pressure
                             )
                         }
@@ -534,7 +546,7 @@ internal fun DrawingPad(
                                         showStroke()
                                     }
                                 }
-                                val transforming = event.changes.count { it.pressed } > 1 && (!penOnly || driver == null)
+                                val transforming = event.changes.count { it.pressed && it.type == PointerType.Touch } == 2 && (!penOnly || driver == null)
                                 if (transforming) {
                                     if (driver != null) {
                                         liveStroke.value = null
@@ -542,7 +554,10 @@ internal fun DrawingPad(
                                         driver = null
                                     }
                                     val center = event.calculateCentroid(useCurrent = false)
-                                    if (center != Offset.Unspecified) transform(zoom * event.calculateZoom(), center, event.calculatePan())
+                                    if (center != Offset.Unspecified) transform(
+                                        zoom * if (!penOnly || allowZoom) event.calculateZoom() else 1f, center,
+                                        if (!penOnly || allowPan) event.calculatePan() else Offset.Zero,
+                                        if (!penOnly || allowRotation) event.calculateRotation() else 0f)
                                 }
                                 val change = event.changes.firstOrNull { it.id == driver }
                                 if (change != null) {
@@ -573,15 +588,18 @@ internal fun DrawingPad(
                 }) {
                 // Keep touch coordinates on the fixed viewport and transform the drawing layer.
                 Box(Modifier.matchParentSize().graphicsLayer {
-                    transformOrigin = TransformOrigin(0f, 0f)
+                    transformOrigin = TransformOrigin.Center
+                    rotationZ = angle
                     translationX = panX * size.width
                     translationY = panY * size.height
                     scaleX = zoom
                     scaleY = zoom
                 }) {
-                    if (reference != null || guide.isNotEmpty()) {
+                    if (reference != null || trace != null || draft.guide.isNotEmpty()) {
                         Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                            paintGuide(drawContext.canvas.nativeCanvas, size.width, guide, step, reference, referenceAlpha)
+                            drawContext.canvas.nativeCanvas.paperSquare(size.width, size.height) { canvas, edge ->
+                                paintReference(canvas, edge, draft, step, reference, referenceAlpha, trace)
+                            }
                         }
                     }
                     for (visibleLayer in visibleLayers) {
@@ -589,13 +607,14 @@ internal fun DrawingPad(
                             val inkRenderer = remember { InkRenderer() }
                             val strokes = inkByLayer[visibleLayer.id].orEmpty()
                             val editing = visibleLayer.id == layer.id
-                            if (editing && tool.dragsInk) {
+                            if (editing && (tool.dragsInk || tool == BrushTool.FadeMarks)) {
                                 // Ink-drag tools sample existing ink on this layer.
                                 Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                                    val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id && it.points.size > 1 }
+                                    val pending = liveStroke.value?.takeIf { it.layerId == visibleLayer.id && (it.tool == BrushTool.FadeMarks || it.points.size > 1) }
                                     if (strokes.isNotEmpty()) {
-                                        inkRenderer.drawCachedLayer(drawContext.canvas.nativeCanvas, visibleLayer.id,
-                                            strokes, size.width, pending, rasterEdgeLimit)
+                                        drawContext.canvas.nativeCanvas.paperSquare(size.width, size.height) { canvas, edge ->
+                                            inkRenderer.drawCachedLayer(canvas, visibleLayer.id, strokes, edge, pending, rasterEdgeLimit)
+                                        }
                                     }
                                 }
                             } else {
@@ -606,15 +625,18 @@ internal fun DrawingPad(
                                 Box(composite) {
                                     if (strokes.isNotEmpty()) {
                                         Canvas(Modifier.matchParentSize().graphicsLayer()) {
-                                            inkRenderer.drawCachedLayer(drawContext.canvas.nativeCanvas, visibleLayer.id,
-                                                strokes, size.width, edgeLimit = rasterEdgeLimit)
+                                            drawContext.canvas.nativeCanvas.paperSquare(size.width, size.height) { canvas, edge ->
+                                                inkRenderer.drawCachedLayer(canvas, visibleLayer.id, strokes, edge, edgeLimit = rasterEdgeLimit)
+                                            }
                                         }
                                     }
                                     if (editing) {
                                         // Read the live stroke in the draw pass and keep the saved ink recorded.
                                         Canvas(Modifier.matchParentSize()) {
                                             liveStroke.value?.takeIf { it.layerId == visibleLayer.id }?.let { stroke ->
-                                                inkRenderer.drawStroke(drawContext.canvas.nativeCanvas, stroke, size.width)
+                                                drawContext.canvas.nativeCanvas.paperSquare(size.width, size.height) { canvas, edge ->
+                                                    inkRenderer.drawStroke(canvas, stroke, edge)
+                                                }
                                             }
                                         }
                                     }
@@ -627,7 +649,7 @@ internal fun DrawingPad(
                     Canvas(Modifier.matchParentSize().graphicsLayer()) {
                         val center = penHover.value
                         if (center != Offset.Unspecified) {
-                            val footprint = brushFootprint(tool, brush, size.width, zoom)
+                            val footprint = brushFootprint(tool, brush, maxOf(size.width, size.height), zoom)
                             val radius = footprint.width / 2f
                             if (radius > 0f) {
                                 val outline = (radius * 0.16f).coerceIn(0.8f, 2.dp.toPx())
@@ -648,8 +670,8 @@ internal fun DrawingPad(
                                             style = OutlineStroke(inner))
                                     }
                                 }
-                                if (footprint.angle != 0f) {
-                                    rotate(footprint.angle, center) {
+                                if (footprint.angle + angle != 0f) {
+                                    rotate(footprint.angle + angle, center) {
                                         outlineShape(footprint.width, footprint.height, footprint.oval)
                                     }
                                 } else {
@@ -690,9 +712,11 @@ internal fun DrawingPad(
                     Text("$zoomPercent%")
                 }
             }) { close ->
-                StudioMenuItem("Zoom in", close, zoom < 6f) { transform(zoom * 1.5f, Offset(edge / 2f, edge / 2f)) }
-                StudioMenuItem("Zoom out", close, zoom > 1f) { transform(zoom / 1.5f, Offset(edge / 2f, edge / 2f)) }
-                StudioMenuItem("Reset zoom", close, zoom != 1f) { zoom = 1f; panX = 0f; panY = 0f }
+                StudioMenuItem("Zoom in", close, zoom < 6f) { transform(zoom * 1.5f, Offset(viewport.width / 2f, viewport.height / 2f)) }
+                StudioMenuItem("Zoom out", close, zoom > 1f) { transform(zoom / 1.5f, Offset(viewport.width / 2f, viewport.height / 2f)) }
+                StudioMenuItem("Reset view", close, zoom != 1f || angle != 0f || panX != 0f || panY != 0f) {
+                    zoom = 1f; angle = 0f; panX = 0f; panY = 0f
+                }
             }
         }
     }
