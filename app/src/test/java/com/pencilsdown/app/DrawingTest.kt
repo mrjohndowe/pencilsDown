@@ -63,7 +63,7 @@ class DrawingTest {
                 "Horizontal Flat Nib Fountain Pen", "Vertical Flat Nib Fountain Pen",
                 "Fine nib fountain pen", "Gel Pen"
             ),
-            BrushCategory.Tools to listOf("Eraser", "Smudge", "Smear")
+            BrushCategory.Tools to listOf("Fade", "Eraser", "Smudge", "Smear")
         )
         for ((category, labels) in requested) {
             for (label in labels) {

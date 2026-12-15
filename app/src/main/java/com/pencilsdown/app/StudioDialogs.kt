@@ -325,7 +325,7 @@ internal val BrushTool.icon: StudioGlyph
         BrushTool.Highlighter -> StudioGlyph.Highlighter
         BrushTool.FineAirbrush, BrushTool.Spray3, BrushTool.Spray, BrushTool.Soft -> StudioGlyph.FineAirbrush
         BrushTool.SoftAirbrush, BrushTool.Solid -> StudioGlyph.SoftAirbrush
-        BrushTool.Shadow, BrushTool.Clouds, BrushTool.Cloud1 -> StudioGlyph.Shadow
+        BrushTool.Shadow, BrushTool.Clouds, BrushTool.Cloud1, BrushTool.Fade -> StudioGlyph.Shadow
         BrushTool.Crayon, BrushTool.SoftCrayon -> StudioGlyph.SoftPencil
         BrushTool.Eraser -> StudioGlyph.Eraser
         BrushTool.Smudge -> StudioGlyph.Smudge
