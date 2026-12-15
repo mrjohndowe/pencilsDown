@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -71,8 +72,6 @@ private val dark = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private var penOnly by mutableStateOf(false)
-    private val penInput = PenInputFilter()
-    private val penTransform = PenCanvasTransform()
     private val penButton = PenButtonController()
     private var stylusKeySeen = false
     private var appPinnedForPenMode = false
@@ -87,7 +86,7 @@ class MainActivity : ComponentActivity() {
         val community = LocalSocialRepository(this)
         setContent {
             MaterialTheme(colorScheme = dark) {
-                CompositionLocalProvider(LocalPenOnly provides penOnly, LocalPenTransform provides penTransform) {
+                CompositionLocalProvider(LocalPenOnly provides penOnly) {
                     var selected by rememberSaveable { mutableStateOf(library.selected()) }
                     key(selected) {
                         val folder = remember { library.directory(selected) }
@@ -131,12 +130,10 @@ class MainActivity : ComponentActivity() {
         if (hasFocus) applyPenOnlySystemBars()
     }
 
-    // The system navigation bar lives outside the app window, so palm touches reach it
-    // before Pen only filtering can. Hide the bars while drawing; a swipe reveals them
-    // again, keeping deliberate Back and Home available.
+    // Only hide system bars when the user opts into screen pinning.
     private fun applyPenOnlySystemBars() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (penOnly) {
+        if (penOnly && appPinnedForPenMode) {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -149,11 +146,6 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("penOnly", penOnly)
         outState.putBoolean("appPinnedForPenMode", appPinnedForPenMode)
         super.onSaveInstanceState(outState)
-    }
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (penOnly) penTransform.onEvent(event) else penTransform.reset()
-        return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -181,7 +173,7 @@ class MainActivity : ComponentActivity() {
                 MotionEvent.ACTION_HOVER_EXIT -> penButton.release()
             }
         }
-        return (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun MotionEvent.hasStylusPointer(): Boolean = (0 until pointerCount).any {
@@ -201,7 +193,6 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var photo by remember { mutableStateOf<Bitmap?>(null) }
     var sketch by remember { mutableStateOf<Bitmap?>(null) }
     var traceOverlay by remember(photo) { mutableStateOf<Bitmap?>(null) }
-    val referenceMode = draft.referenceMode
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val studioSettings = remember(context) { context.getSharedPreferences("studio_settings", Context.MODE_PRIVATE) }
     var lastBrush by remember(studioSettings) {
@@ -211,14 +202,14 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var temporaryTool by rememberSaveable { mutableStateOf<BrushTool?>(null) }
     val tool = temporaryTool ?: lastBrush
     val startBrushSetting = remember(studioSettings) {
-        studioSettings.savedBrushSetting(lastBrush) ?: DEFAULT_BRUSH_SETTING
+        studioSettings.savedBrushSetting(lastBrush) ?: defaultBrushSetting(lastBrush)
     }
     val brushSizes = BRUSH_SIZE_RANGE
     val sizeSlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = brushSizes)) {
         SliderState(value = startBrushSetting.size, steps = 9, valueRange = brushSizes)
     }
     val opacitySlider = rememberSaveable(saver = SliderState.Saver(onValueChangeFinished = null, valueRange = BRUSH_OPACITY_RANGE)) {
-        SliderState(value = startBrushSetting.opacity, steps = 19)
+        SliderState(value = startBrushSetting.opacity, steps = 99)
     }
     val penOnly = LocalPenOnly.current
     var showPenHoverCursor by remember(studioSettings) {
@@ -237,7 +228,14 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var showLayers by rememberSaveable { mutableStateOf(true) }
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showPenModeDialog by rememberSaveable { mutableStateOf(false) }
-    var pinAppOnEntry by rememberSaveable { mutableStateOf(false) }
+    var pinAppOnEntry by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pin_pen_mode", false)) }
+    var allowZoom by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_zoom", true)) }
+    var allowPan by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_pan", true)) }
+    var allowRotation by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_rotate", true)) }
+    var screenPaper by remember { mutableStateOf(CanvasDimensions(720, 720)) }
+    var hasScreenPaper by remember { mutableStateOf(false) }
+    var showCanvasSizes by rememberSaveable { mutableStateOf(false) }
+    var showReferenceOpacity by rememberSaveable { mutableStateOf(false) }
     var showBrushControls by rememberSaveable { mutableStateOf(true) }
     var brushTabX by rememberSaveable { mutableFloatStateOf(0f) }
     var brushTabY by rememberSaveable { mutableFloatStateOf(0f) }
@@ -291,7 +289,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             lastBrush = next
             studioSettings.edit().putString(LAST_BRUSH_PREF, next.name).apply()
         }
-        val saved = studioSettings.savedBrushSetting(next) ?: DEFAULT_BRUSH_SETTING
+        val saved = studioSettings.savedBrushSetting(next) ?: defaultBrushSetting(next)
         sizeSlider.value = saved.size
         opacitySlider.value = saved.opacity
     }
@@ -342,6 +340,17 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     fun social(task: suspend () -> Unit) = operation {
         posts = withContext(Dispatchers.IO) { task(); community.feed() }
+    }
+    LaunchedEffect(hasScreenPaper, draft.canvasWidth, draft.canvasHeight) {
+        if (hasScreenPaper && (draft.canvasWidth == 0 || draft.canvasHeight == 0)) {
+            val savedWidth = studioSettings.getInt("default_canvas_width", 0)
+            val savedHeight = studioSettings.getInt("default_canvas_height", 0)
+            val next = if (draft.strokes.isEmpty() && !draft.hasPhoto && draft.guide.isEmpty() &&
+                savedWidth in 1..MAX_CANVAS_DIMENSION && savedHeight in 1..MAX_CANVAS_DIMENSION) {
+                CanvasDimensions(savedWidth, savedHeight)
+            } else screenPaper
+            autosave(draft.resizePaper(next))
+        }
     }
     LaunchedEffect(Unit) {
         if (restored.isFailure) notify("The saved draft could not be opened.")
@@ -395,7 +404,9 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) operation {
             val imported = withContext(Dispatchers.IO) { photos.import(uri) }
-            if (save(draft.copy(hasPhoto = true, sketch = false, guide = "", traceLines = false))) {
+            if (save(draft.copy(hasPhoto = true, sketch = false, guide = "", traceLines = false,
+                referenceVisible = true, referenceOpacity = 1f,
+                referenceWidth = draft.dimensions.widthFraction, referenceHeight = draft.dimensions.heightFraction))) {
                 photo = imported
                 sketch = null
                 lesson = false
@@ -418,15 +429,16 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val saveDrawing = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) operation("Drawing saved") {
             val strokes = draft.visibleInk()
+            val dimensions = draft.dimensions
             withContext(Dispatchers.IO) {
-                val data = encodeInk(strokes)
+                val data = encodeInk(strokes, dimensions)
                 requireNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(data) }
             }
         }
     }
     fun applySketch(weight: Float, bitmap: Bitmap) {
         sketch = bitmap
-        autosave(draft.copy(sketch = true, sketchWeight = weight))
+        autosave(draft.copy(sketch = true, sketchWeight = weight, referenceVisible = true))
     }
     fun updateSketch(weight: Float) {
         val reference = photo ?: return
@@ -437,7 +449,9 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
 
     fun beginGuide(item: Lesson, animate: Boolean) = operation {
-        if (save(draft.copy(guide = item.art, hasPhoto = false, sketch = false, traceLines = false))) {
+        if (save(draft.copy(guide = item.art, hasPhoto = false, sketch = false, traceLines = false,
+            referenceVisible = true, referenceOpacity = 1f,
+            referenceWidth = draft.dimensions.widthFraction, referenceHeight = draft.dimensions.heightFraction))) {
             withContext(Dispatchers.IO) { photos.delete() }
             photo = null
             sketch = null
@@ -470,7 +484,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     )
                 }
                 val output = requireNotNull(temporary)
-                exportInkVideo(captured, output, layerOrder, drawingInput)
+                exportInkVideo(captured, output, layerOrder, drawingInput, source.dimensions)
                 previewSaveError = null
                 recordingPreview = output.name
                 kept = true
@@ -530,8 +544,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             updateSketch(draft.sketchWeight)
             return
         }
-        val showingSketch = draft.sketch && !draft.traceLines
-        autosave(draft.copy(sketch = !showingSketch, traceLines = false))
+        autosave(draft.copy(sketch = !draft.sketch, referenceVisible = true))
     }
 
     fun toggleTrace() {
@@ -640,8 +653,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     ) { insets ->
         val screen = Modifier.padding(insets).fillMaxSize()
         if (tab == 0) {
-            Column((if (penOnly) Modifier.fillMaxSize() else screen).background(StudioMat)) {
-                if (!penOnly) StudioHeader(
+            Column(screen.background(StudioMat)) {
+                StudioHeader(
                     canUndo = canUndo, canRedo = canRedo, canOpenDrafts = !busy && !recording,
                     layersOpen = showLayers && !focusCanvas, focused = focusCanvas,
                     openDrafts = { showingDrafts = true }, undo = ::undoStroke, redo = ::redoStroke,
@@ -660,12 +673,16 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         studioSettings.edit().putBoolean(PEN_HOVER_CURSOR_PREF, showPenHoverCursor).apply()
                     }
                     StudioMenuItem("Pen button gestures", close) { showPenButtonOptions = true }
-                    StudioMenuItem("Check for updates", close, !busy && !penOnly) {
+                    StudioMenuItem("Check for updates", close, !busy) {
                         operation {
                             val update = withContext(Dispatchers.IO) { AppUpdates.check() }
                             if (update == null) notify("pencilsDown is up to date.")
                             else availableUpdate = update
                         }
+                    }
+                    StudioMenuItem("Canvas size", close, !busy && !recording && !preparingTimeLapse) { showCanvasSizes = true }
+                    StudioMenuItem(if (draft.drawingVisible) "Hide drawing marks" else "Show drawing marks", close, !busy) {
+                        autosave(draft.copy(drawingVisible = !draft.drawingVisible))
                     }
                     StudioMenuItem("New drawing", close, !busy && !recording) {
                         runCatching { selectDraft(null) }.onFailure { notify("Could not create a draft.") }
@@ -703,44 +720,47 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     StudioMenuItem("Clear layer", close, canUndo) { clearDialog = true }
                 }
 
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged {
+                    if (it.width > 0 && it.height > 0) {
+                        screenPaper = fitScreenDimensions(it.width, it.height)
+                        hasScreenPaper = true
+                    }
+                }) {
                     val railHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
                     DrawingPad(
                         modifier = Modifier.fillMaxSize(),
                         draft = draft, inkByLayer = inkByLayer, step = if (lesson) step else 3,
-                        reference = when (referenceMode) {
-                            ReferenceMode.Photo -> photo
-                            ReferenceMode.Sketch -> sketch
-                            ReferenceMode.Trace -> traceOverlay
-                        },
-                        referenceAlpha = when (referenceMode) {
-                            ReferenceMode.Sketch -> SKETCH_GUIDE_ALPHA
-                            ReferenceMode.Trace -> (draft.traceOpacity * 255).toInt()
-                            ReferenceMode.Photo -> 255
-                        },
+                        reference = if (draft.sketch) sketch else photo,
+                        referenceAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255,
+                        trace = traceOverlay,
                         ink = color, brush = sizeSlider.value,
-                        enabled = !busy && selectedLayer.visible && !selectedLayer.locked,
+                        enabled = !busy && draft.drawingVisible && selectedLayer.visible && !selectedLayer.locked,
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
-                        opacity = opacitySlider.value,
+                        opacity = if (tool == BrushTool.FadeMarks) opacitySlider.value.coerceAtLeast(0.01f) else opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse,
                         preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null,
-                        focused = focusCanvas || penOnly,
+                        focused = focusCanvas,
+                        allowZoom = allowZoom, allowPan = allowPan, allowRotation = allowRotation,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
-                            val leavesMark = !stroke.tool.dragsInk || (stroke.points.size > 1 && stroke.opacity > 0f)
+                            val leavesMark = when {
+                                stroke.tool == BrushTool.FadeMarks -> stroke.opacity > 0f && draft.strokes.any { it.layerId == stroke.layerId && it.tool != BrushTool.FadeMarks }
+                                stroke.tool.dragsInk -> stroke.points.size > 1 && stroke.opacity > 0f
+                                else -> true
+                            }
                             if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
                                 autosave(draft.copy(strokes = draft.strokes + stroke))
                                 redo = emptyList()
                             }
                         }
                     )
-                    if (!focusCanvas && !penOnly) {
+                    if (!focusCanvas) {
                         val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
                                 setInk = ::chooseInk, openRgb = { showRgbPicker = true },
                                 hide = { showBrushControls = false },
-                                modifier = brushPosition)
+                                modifier = brushPosition, fading = tool == BrushTool.FadeMarks)
                         } else {
                             val density = LocalDensity.current
                             val startX = with(density) { 6.dp.toPx() }
@@ -783,15 +803,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             )
                         }
                     }
-                    if (penOnly) {
-                        Surface(Modifier.align(Alignment.TopEnd).padding(8.dp),
-                            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)) {
-                            StudioIconButton(StudioGlyph.Pen, "Exit Pen mode", { togglePenOnly(false, false) }, active = true)
-                        }
-                    }
+
                 }
 
-                if (lesson && !penOnly) {
+                if (lesson) {
                     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -805,7 +820,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     }
                 }
 
-                if (!penOnly) StudioCommandStrip(buttonCount = 7) {
+                StudioCommandStrip(buttonCount = 8) {
                     val painting = temporaryTool == null
                     StudioIconButton(lastBrush.icon, if (painting) "Brushes" else "Return to ${lastBrush.label}",
                         { if (painting) showBrushPicker = true else selectTool(lastBrush) }, active = painting)
@@ -813,13 +828,23 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         active = tool == BrushTool.Eraser)
                     StudioIconButton(StudioGlyph.Smudge, "Smudge", { selectTool(BrushTool.Smudge) },
                         active = tool == BrushTool.Smudge)
-                    StudioIconButton(StudioGlyph.Pen, "Enter Pen mode", { showPenModeDialog = true })
+                    StudioIconButton(StudioGlyph.FadeMarks, "Fade existing marks", {
+                        selectTool(if (tool == BrushTool.FadeMarks) lastBrush else BrushTool.FadeMarks)
+                    }, active = tool == BrushTool.FadeMarks)
+                    StudioIconButton(StudioGlyph.Pen, if (penOnly) "Exit Pen mode" else "Enter Pen mode",
+                        { if (penOnly) togglePenOnly(false, false) else showPenModeDialog = true }, active = penOnly)
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Guide, "Photo and guide tools", open) }) { close ->
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
+                        if (draft.hasPhoto || draft.guide.isNotEmpty()) {
+                            StudioMenuItem(if (draft.referenceVisible) "Hide reference image" else "Show reference image", close, !busy) {
+                                autosave(draft.copy(referenceVisible = !draft.referenceVisible))
+                            }
+                            StudioMenuItem("Reference opacity", close, !busy && draft.hasPhoto) { showReferenceOpacity = true }
+                        }
                         if (photo != null) {
-                            if (referenceMode != ReferenceMode.Trace) {
+                            run {
                                 StudioMenuItem(if (draft.sketch) "Show photo" else "Make sketch", close, !busy) {
-                                    if (draft.sketch) autosave(draft.copy(sketch = false)) else updateSketch(draft.sketchWeight)
+                                    if (draft.sketch) autosave(draft.copy(sketch = false, referenceVisible = true)) else updateSketch(draft.sketchWeight)
                                 }
                                 if (draft.sketch) {
                                     StudioMenuItem("Sketch line thickness", close, !busy && sketch != null) {
@@ -998,7 +1023,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     val sketchPhoto = photo
     val currentSketch = sketch
-    if (showSketchWeight && referenceMode == ReferenceMode.Sketch && sketchPhoto != null && currentSketch != null) {
+    if (showSketchWeight && draft.sketch && sketchPhoto != null && currentSketch != null) {
         SketchThicknessDialog(
             photo = sketchPhoto,
             currentSketch = currentSketch,
@@ -1065,16 +1090,50 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             },
             confirmButton = { TextButton(onClick = { lessonVideo = false }) { Text("Back to drawing") } })
     }
+    if (showCanvasSizes) {
+        CanvasSizeDialog(draft.dimensions, screenPaper, apply = { size, fit ->
+            autosave(draft.resizePaper(size))
+            redo = emptyList()
+            studioSettings.edit().putInt("default_canvas_width", if (fit) 0 else size.width)
+                .putInt("default_canvas_height", if (fit) 0 else size.height).apply()
+            showCanvasSizes = false
+        }, dismiss = { showCanvasSizes = false })
+    }
+    if (showReferenceOpacity) {
+        StudioAlertDialog(onDismissRequest = { showReferenceOpacity = false },
+            title = { Text("Reference opacity") },
+            text = {
+                Column {
+                    Text("${(draft.referenceOpacity * 100).roundToInt()}%")
+                    Slider(draft.referenceOpacity, { autosave(draft.copy(referenceOpacity = it)) })
+                }
+            }, confirmButton = { TextButton(onClick = { showReferenceOpacity = false }) { Text("Done") } })
+    }
     if (showPenModeDialog) {
         StudioAlertDialog(
             onDismissRequest = { showPenModeDialog = false },
             title = { Text("Enter Pen mode") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("The canvas will fill the screen and ignore finger taps.")
+                    Text("Draw with the stylus. Menus still accept finger taps; two fingers can transform the canvas.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = pinAppOnEntry, onCheckedChange = { pinAppOnEntry = it })
+                        Checkbox(checked = pinAppOnEntry, onCheckedChange = {
+                            pinAppOnEntry = it
+                            studioSettings.edit().putBoolean("pin_pen_mode", it).apply()
+                        })
                         Text("Pin the app while drawing")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(allowZoom, { allowZoom = it; studioSettings.edit().putBoolean("pen_zoom", it).apply() })
+                        Text("Two-finger zoom")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(allowPan, { allowPan = it; studioSettings.edit().putBoolean("pen_pan", it).apply() })
+                        Text("Two-finger pan")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(allowRotation, { allowRotation = it; studioSettings.edit().putBoolean("pen_rotate", it).apply() })
+                        Text("Two-finger rotation")
                     }
                     if (pinAppOnEntry) {
                         Text("Android may ask you to confirm screen pinning. Exit Pen mode with the on-screen pen button to unpin.",
@@ -1094,7 +1153,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         PostDrawingDialog(dismiss = { captionDialog = false }) { caption, nsfw ->
             captionDialog = false
             val strokes = draft.visibleInk()
-            social { community.publish(caption, encodeInk(strokes), nsfw) }
+            val dimensions = draft.dimensions
+            social { community.publish(caption, encodeInk(strokes, dimensions), nsfw) }
             tab = 2
         }
     }
@@ -1233,11 +1293,13 @@ private fun share(context: Context, uri: android.net.Uri, type: String) {
     context.startActivity(Intent.createChooser(send, null))
 }
 
-private fun encodeInk(strokes: List<Stroke>): ByteArray {
-    val bitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888)
+private fun encodeInk(strokes: List<Stroke>, dimensions: CanvasDimensions): ByteArray {
+    val bitmap = Bitmap.createBitmap(dimensions.width, dimensions.height, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
     canvas.drawColor(PAPER)
-    paintInk(canvas, strokes, 720f)
+    canvas.paperSquare(dimensions.width.toFloat(), dimensions.height.toFloat()) { paper, edge ->
+        paintInk(paper, strokes, edge)
+    }
     return try {
         ByteArrayOutputStream().use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))

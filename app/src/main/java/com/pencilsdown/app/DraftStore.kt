@@ -55,6 +55,13 @@ class DraftStore(directory: File) {
                 json.optInt("traceDetailVersion", 0)
             ),
             traceOpacity = json.optDouble("traceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
+            referenceVisible = json.optBoolean("referenceVisible", !json.optBoolean("traceLines")),
+            referenceOpacity = json.optDouble("referenceOpacity", 1.0).toFloat().let { if (it.isFinite()) it.coerceIn(0f, 1f) else 1f },
+            drawingVisible = json.optBoolean("drawingVisible", true),
+            canvasWidth = json.optInt("canvasWidth", 0).coerceIn(0, MAX_CANVAS_DIMENSION),
+            canvasHeight = json.optInt("canvasHeight", 0).coerceIn(0, MAX_CANVAS_DIMENSION),
+            referenceWidth = json.optDouble("referenceWidth", 1.0).toFloat().coerceIn(0.01f, 1f),
+            referenceHeight = json.optDouble("referenceHeight", 1.0).toFloat().coerceIn(0.01f, 1f),
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
                     layer.optBoolean("locked", false))
@@ -107,6 +114,13 @@ class DraftStore(directory: File) {
             json.name("traceDetail").value(draft.traceDetail.toDouble())
             json.name("traceDetailVersion").value(TRACE_DETAIL_STORAGE_VERSION.toLong())
             json.name("traceOpacity").value(draft.traceOpacity.toDouble())
+            json.name("referenceVisible").value(draft.referenceVisible)
+            json.name("referenceOpacity").value(draft.referenceOpacity.toDouble())
+            json.name("drawingVisible").value(draft.drawingVisible)
+            json.name("canvasWidth").value(draft.canvasWidth.toLong())
+            json.name("canvasHeight").value(draft.canvasHeight.toLong())
+            json.name("referenceWidth").value(draft.referenceWidth.toDouble())
+            json.name("referenceHeight").value(draft.referenceHeight.toDouble())
             json.endObject()
             json.flush()
             document.finishWrite(output)

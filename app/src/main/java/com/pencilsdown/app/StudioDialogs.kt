@@ -59,7 +59,6 @@ internal fun StudioAlertDialog(
         title = title,
         text = text,
         confirmButton = {
-            PenDialogInput()
             confirmButton()
         },
         dismissButton = dismissButton,
@@ -70,7 +69,6 @@ internal fun StudioAlertDialog(
 @Composable
 internal fun StudioDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismissRequest) {
-        PenDialogInput()
         content()
     }
 }
@@ -327,6 +325,7 @@ internal val BrushTool.icon: StudioGlyph
         BrushTool.SoftAirbrush, BrushTool.Solid -> StudioGlyph.SoftAirbrush
         BrushTool.Shadow, BrushTool.Clouds, BrushTool.Cloud1, BrushTool.Fade -> StudioGlyph.Shadow
         BrushTool.Crayon, BrushTool.SoftCrayon -> StudioGlyph.SoftPencil
+        BrushTool.FadeMarks -> StudioGlyph.FadeMarks
         BrushTool.Eraser -> StudioGlyph.Eraser
         BrushTool.Smudge -> StudioGlyph.Smudge
         BrushTool.Smear -> StudioGlyph.Smear
@@ -444,9 +443,9 @@ private fun brushSample(tool: BrushTool): Bitmap {
             0.23f + 0.75f * sin(fraction * 3.14f))
     }
     val strokes = when (tool) {
-        BrushTool.Eraser -> listOf(
+        BrushTool.Eraser, BrushTool.FadeMarks -> listOf(
             Stroke(ink, 0.087f, path),
-            Stroke(ink, 0.052f, listOf(Dot(0.43f, 0.09f), Dot(0.57f, 0.29f)), tool = tool)
+            Stroke(ink, 0.052f, listOf(Dot(0.43f, 0.09f), Dot(0.57f, 0.29f)), tool = tool, opacity = if (tool == BrushTool.FadeMarks) 0.5f else 1f)
         )
         BrushTool.Smudge, BrushTool.Smear -> listOf(
             Stroke(0xff8673ac.toInt(), 0.14f, listOf(Dot(0.43f, 0.18f))),
