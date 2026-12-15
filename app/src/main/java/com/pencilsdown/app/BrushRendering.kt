@@ -266,6 +266,7 @@ internal fun paintSpecialBrush(canvas: Canvas, stroke: Stroke, size: Float, widt
         return true
     }
     when (stroke.tool) {
+        BrushTool.Fade -> paintFade(canvas, stroke, size, width)
         BrushTool.Fountain -> paintNib(canvas, stroke, size, width, angle = -42f, thickness = 0.24f,
             alpha = 245, round = true)
         BrushTool.Marker -> paintNib(canvas, stroke, size, width, angle = -58f, thickness = 0.48f,
@@ -278,6 +279,39 @@ internal fun paintSpecialBrush(canvas: Canvas, stroke: Stroke, size: Float, widt
         else -> return false
     }
     return true
+}
+
+private fun paintFade(canvas: Canvas, stroke: Stroke, size: Float, width: Float) {
+    val points = stroke.points
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = stroke.color
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val strength = stroke.opacity.coerceIn(0f, 1f)
+    if (points.size == 1) {
+        paint.alpha = (255f * strength).roundToInt()
+        val point = points.first()
+        canvas.drawCircle(point.x * size, point.y * size, width / 2f, paint)
+        return
+    }
+    val lengths = FloatArray(points.size)
+    for (index in 1 until points.size) {
+        lengths[index] = lengths[index - 1] + hypot(
+            (points[index].x - points[index - 1].x) * size,
+            (points[index].y - points[index - 1].y) * size
+        )
+    }
+    val total = lengths.last().coerceAtLeast(1f)
+    for (index in 1 until points.size) {
+        val from = points[index - 1]
+        val to = points[index]
+        val progress = ((lengths[index - 1] + lengths[index]) / (2f * total)).coerceIn(0f, 1f)
+        val pressure = (from.pressure + to.pressure) / 2f
+        paint.alpha = (255f * strength * (1f - progress) * pressure.coerceIn(0f, 1f)).roundToInt()
+        paint.strokeWidth = width * (0.35f + 0.65f * pressure)
+        canvas.drawLine(from.x * size, from.y * size, to.x * size, to.y * size, paint)
+    }
 }
 
 private fun paintShadow(canvas: Canvas, stroke: Stroke, size: Float, width: Float) {

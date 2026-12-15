@@ -139,6 +139,7 @@ enum class BrushTool(
         style = GrainStyle(soft = true, crayon = true)
     ),
     // Tools
+    Fade("Fade", "Fades from opaque to transparent", 1.8f, 255, true, BrushCategory.Tools),
     Eraser("Eraser", "Removes ink", 2.8f, 255, false, BrushCategory.Tools),
     Smudge("Smudge", "Drags and blends ink", 3.2f, 255, false, BrushCategory.Tools),
     Smear("Smear", "Pulls existing ink into streaks", 3.2f, 255, false, BrushCategory.Tools);
