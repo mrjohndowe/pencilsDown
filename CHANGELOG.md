@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.37
+
+- Restored automatic canvas recording, enabled by default: the first committed stroke starts a full-draft ink time-lapse.
+- Stop recording saves a separate MP4 directly to Movies/pencilsDown (app storage on older Android versions), without requiring a preview or confirmation.
+- Finish automatic recordings before opening another draft or creating a new one. Undo/redo and layer editing stay available during automatic recording; manual recording and time-lapse preview remain available.
+
 ## 0.1.36
 
 - Restored native Pen Mode touch filtering across the canvas, toolbars, menus, and in-app dialogs; only a stylus can operate controls.
