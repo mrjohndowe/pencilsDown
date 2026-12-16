@@ -7,6 +7,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DrawingTest {
+    @Test fun firstCommittedStrokeStartsAutomaticRecordingOnlyWhenEnabled() {
+        assertEquals(AUTOMATIC_RECORDING, recordingAfterStroke(NO_RECORDING, true))
+        assertEquals(NO_RECORDING, recordingAfterStroke(NO_RECORDING, false))
+        assertEquals(AUTOMATIC_RECORDING, recordingAfterStroke(AUTOMATIC_RECORDING, true))
+        assertEquals(4, recordingAfterStroke(4, true))
+    }
+
+    @Test fun automaticRecordingReplaysVisibleInkWithUndoAndRedo() {
+        val ink = Stroke(1, 0.02f, listOf(Dot(0.2f, 0.2f)))
+        val fade = ink.copy(tool = BrushTool.FadeMarks, opacity = 0.35f)
+        val hidden = InkLayer("hidden", "Hidden", visible = false)
+        val hiddenInk = ink.copy(layerId = hidden.id)
+        val draft = Draft(strokes = listOf(ink, hiddenInk, fade),
+            layers = listOf(InkLayer(BASE_LAYER_ID, "Ink"), hidden))
+        assertEquals(listOf(ink, fade), draft.recordingInk(AUTOMATIC_RECORDING))
+        assertEquals(listOf(fade), draft.recordingInk(1))
+        assertEquals(emptyList<Stroke>(), draft.recordingInk(NO_RECORDING))
+        val (undone, removed) = requireNotNull(removeLastStroke(draft.strokes, BASE_LAYER_ID))
+        assertEquals(listOf(ink), draft.copy(strokes = undone).recordingInk(AUTOMATIC_RECORDING))
+        assertEquals(listOf(ink, fade), draft.copy(strokes = insertRedoStroke(undone, removed)).recordingInk(AUTOMATIC_RECORDING))
+    }
+
     @Test fun fadeToolDoesNotReplaceFadeBrush() {
         assertTrue(BrushTool.FadeMarks.isTemporaryTool)
         assertTrue(!BrushTool.Fade.isTemporaryTool)

@@ -282,7 +282,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: draft.layers.last()
     val selectedInkIndex = draft.strokes.indexOfLast { it.layerId == selectedLayer.id }
     val selectedRedo = redo.lastOrNull { it.value.layerId == selectedLayer.id }
-    var recordFrom by rememberSaveable { mutableIntStateOf(-1) }
+    var automaticRecording by remember(studioSettings) {
+        mutableStateOf(studioSettings.getBoolean("automatic_recording", true))
+    }
+    var recordFrom by rememberSaveable { mutableIntStateOf(NO_RECORDING) }
     var preparingTimeLapse by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var video by rememberSaveable { mutableStateOf<String?>(null) }
@@ -480,47 +483,89 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             tab = 0
         }
     }
-    fun previewTimeLapse(stopRecording: Boolean = false) {
+    fun previewTimeLapse(
+        stopRecording: Boolean = false,
+        saveImmediately: Boolean = false,
+        afterSaved: (() -> Unit)? = null
+    ) {
         if (busy || preparingTimeLapse || recordingPreview != null) return
-        val from = if (stopRecording) recordFrom.coerceAtLeast(0) else 0
+        val session = if (stopRecording) recordFrom else AUTOMATIC_RECORDING
         val source = draft
-        val captured = source.recordedInk(from)
-        if (stopRecording) recordFrom = -1
+        val captured = source.recordingInk(session)
+        if (stopRecording) recordFrom = NO_RECORDING
         if (captured.none { it.points.isNotEmpty() }) {
-            notify("Draw on a visible layer to make a time-lapse.")
+            if (afterSaved != null) afterSaved()
+            else notify("Draw on a visible layer to make a time-lapse.")
             return
         }
         val layerOrder = source.layers.map { it.id }
         preparingTimeLapse = true
+        // When switching drafts, finish saving before allowing any more edits or disposing this studio.
+        if (afterSaved != null) busy = true
         scope.launch {
             var temporary: File? = null
             var kept = false
+            var rendered = false
             try {
                 withContext(Dispatchers.IO) {
                     recordingPreviews.mkdirs()
                     temporary = File.createTempFile(
-                        "pencilsDown-time-lapse-${System.currentTimeMillis()}-", ".mp4", recordingPreviews
+                        "pencilsDown-time-lapse-${System.currentTimeMillis()}-",
+                        ".mp4", recordingPreviews
                     )
                 }
                 val output = requireNotNull(temporary)
                 exportInkVideo(captured, output, layerOrder, drawingInput, source.dimensions)
-                previewSaveError = null
-                recordingPreview = output.name
-                kept = true
+                rendered = true
+                if (saveImmediately) {
+                    video = saveInkRecording(context, output).toString()
+                    notify(if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        "Time-lapse saved to Movies/pencilsDown"
+                    } else {
+                        "Time-lapse saved in pencilsDown"
+                    })
+                    afterSaved?.invoke()
+                } else {
+                    previewSaveError = null
+                    recordingPreview = output.name
+                    kept = true
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (stopRecording && draft === source) recordFrom = from
-                notify(error.localizedMessage ?: "Could not prepare the time-lapse.")
+                if (saveImmediately && rendered && temporary?.isFile == true) {
+                    // Keep the playable video if publishing failed; the user can retry saving it.
+                    previewSaveError = error.localizedMessage ?: "The automatic save failed."
+                    recordingPreview = temporary?.name
+                    kept = true
+                } else {
+                    if (stopRecording && recordFrom == NO_RECORDING) recordFrom = session
+                    notify(error.localizedMessage ?: "Could not prepare the time-lapse.")
+                }
             } finally {
                 preparingTimeLapse = false
+                if (afterSaved != null) busy = false
                 if (!kept) temporary?.delete()
             }
         }
     }
 
-    val recording = recordFrom >= 0
-    val canEditHistory = !busy && !recording && !selectedLayer.locked
+    fun finishRecording(afterSaved: (() -> Unit)? = null) =
+        previewTimeLapse(stopRecording = true, saveImmediately = true, afterSaved = afterSaved)
+
+    fun switchDraft(id: String?) {
+        val open = {
+            runCatching { selectDraft(id) }.onFailure {
+                notify(if (id == null) "Could not create a draft." else "Could not open the draft.")
+            }
+            Unit
+        }
+        if (recordFrom == AUTOMATIC_RECORDING) finishRecording(open) else open()
+    }
+
+    val recording = recordFrom != NO_RECORDING
+    val manualRecording = recordFrom >= 0
+    val canEditHistory = !busy && !manualRecording && !selectedLayer.locked
     val canUndo = canEditHistory && selectedInkIndex >= 0
     val canRedo = canEditHistory && selectedRedo != null
     val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
@@ -531,7 +576,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     fun undoStroke() {
         // Read the current ink and layer here instead of the indexes captured by the last
         // composition, so a second undo cannot remove at an index the list no longer has.
-        if (busy || recording) return
+        if (busy || manualRecording) return
         val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
         if (layer.locked) return
         val (strokes, entry) = removeLastStroke(draft.strokes, layer.id) ?: return
@@ -540,7 +585,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
 
     fun redoStroke() {
-        if (busy || recording) return
+        if (busy || manualRecording) return
         val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
         if (layer.locked) return
         val entryIndex = redo.indexOfLast { it.value.layerId == layer.id }
@@ -674,7 +719,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         if (tab == 0) {
             Column(screen.background(StudioMat)) {
                 StudioHeader(
-                    canUndo = canUndo, canRedo = canRedo, canOpenDrafts = !busy && !recording,
+                    canUndo = canUndo, canRedo = canRedo, canOpenDrafts = !busy && !manualRecording && !preparingTimeLapse && recordingPreview == null,
                     layersOpen = showLayers && !focusCanvas, focused = focusCanvas,
                     openDrafts = { showingDrafts = true }, undo = ::undoStroke, redo = ::redoStroke,
                     toggleLayers = {
@@ -699,18 +744,25 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                             else availableUpdate = update
                         }
                     }
-                    StudioMenuItem("Canvas size", close, !busy && !recording && !preparingTimeLapse) { showCanvasSizes = true }
+                    StudioMenuItem("Canvas size", close, !busy && !manualRecording && !preparingTimeLapse) { showCanvasSizes = true }
                     StudioMenuItem(if (draft.drawingVisible) "Hide drawing marks" else "Show drawing marks", close, !busy) {
                         autosave(draft.copy(drawingVisible = !draft.drawingVisible))
                     }
-                    StudioMenuItem("New drawing", close, !busy && !recording) {
-                        runCatching { selectDraft(null) }.onFailure { notify("Could not create a draft.") }
+                    StudioMenuItem("Automatic recording", close,
+                        enabled = !busy && !preparingTimeLapse && recordingPreview == null,
+                        checked = automaticRecording) {
+                        automaticRecording = !automaticRecording
+                        studioSettings.edit().putBoolean("automatic_recording", automaticRecording).apply()
+                        if (!automaticRecording && recordFrom == AUTOMATIC_RECORDING) finishRecording()
+                    }
+                    StudioMenuItem("New drawing", close, !busy && !manualRecording && !preparingTimeLapse && recordingPreview == null) {
+                        switchDraft(null)
                     }
                     HorizontalDivider()
                     StudioMenuItem("Save drawing", close, !busy && hasVisibleInk) {
                         saveDrawing.launch("pencilsDown-drawing.png")
                     }
-                    StudioMenuItem("Save time-lapse", close, !busy && !recording && !preparingTimeLapse && hasVisibleInk) {
+                    StudioMenuItem("Preview time-lapse", close, !busy && !manualRecording && !preparingTimeLapse && recordingPreview == null && hasVisibleInk) {
                         previewTimeLapse()
                     }
                     StudioMenuItem("Post locally", close, !busy && hasVisibleInk) { captionDialog = true }
@@ -768,6 +820,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                 else -> true
                             }
                             if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
+                                recordFrom = recordingAfterStroke(recordFrom, automaticRecording)
                                 autosave(draft.copy(strokes = draft.strokes + stroke))
                                 redo = emptyList()
                             }
@@ -813,7 +866,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         if (showLayers) {
                             LayerPanel(
                                 layers = draft.layers, inkByLayer = inkByLayer, selectedId = selectedLayer.id,
-                                busy = busy, recording = recording,
+                                busy = busy, recording = manualRecording,
                                 close = { showLayers = false }, select = { selectedLayerId = it }, add = ::addLayer,
                                 toggleVisibility = { layer -> updateLayer(layer.id) { it.copy(visible = !it.visible) } },
                                 toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
@@ -902,9 +955,9 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     }
                     StudioIconButton(
                         if (recording) StudioGlyph.Stop else StudioGlyph.Record,
-                        if (recording) "Stop recording" else "Start recording",
-                        { if (recording) previewTimeLapse(stopRecording = true) else recordFrom = draft.strokes.size },
-                        active = recording, enabled = !busy && !preparingTimeLapse
+                        if (recording) "Stop and save recording" else "Start recording",
+                        { if (recording) finishRecording() else recordFrom = if (automaticRecording) AUTOMATIC_RECORDING else draft.strokes.size },
+                        active = recording, enabled = !busy && !preparingTimeLapse && recordingPreview == null
                     )
                     StudioPopup(anchor = { open -> StudioIconButton(StudioGlyph.Browse, "Browse", open) }) { close ->
                         StudioMenuItem("Explore", close) { tab = 1 }
@@ -1083,7 +1136,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     for (entry in entries) {
                         TextButton(enabled = entry.id != selectedDraft, onClick = {
                             showingDrafts = false
-                            runCatching { selectDraft(entry.id) }.onFailure { notify("Could not open the draft.") }
+                            switchDraft(entry.id)
                         }) {
                             Text(dateFormat.format(java.util.Date(entry.edited)) + if (entry.id == selectedDraft) " · Open" else "")
                         }

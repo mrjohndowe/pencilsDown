@@ -33,6 +33,17 @@ private const val FPS = 24
 private val timeLapseDispatcher = drawingExecutor("pencilsDown-time-lapse").asCoroutineDispatcher()
 const val PAPER = 0xfffaf6eb.toInt()
 
+// Manual sessions use a stroke index. Automatic sessions replay the whole draft,
+// allowing its ink and layer history to change without invalidating a start index.
+internal const val NO_RECORDING = -1
+internal const val AUTOMATIC_RECORDING = -2
+
+internal fun recordingAfterStroke(recordFrom: Int, automatic: Boolean): Int =
+    if (automatic && recordFrom == NO_RECORDING) AUTOMATIC_RECORDING else recordFrom
+
+internal fun Draft.recordingInk(recordFrom: Int): List<Stroke> =
+    if (recordFrom == NO_RECORDING) emptyList() else recordedInk(recordFrom.coerceAtLeast(0))
+
 internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
     val activeSteps = IntArray(strokes.sumOf { it.points.size })
     var steps = 0
