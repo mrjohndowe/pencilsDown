@@ -486,6 +486,21 @@ internal fun DrawingPad(
         zoom = next
     }
 
+    val penTransform = LocalPenTransform.current
+    SideEffect {
+        penTransform?.transform = if (penOnly) { ratio, pivot, delta, turn ->
+            transform(zoom * if (allowZoom) ratio else 1f, pivot,
+                if (allowPan) delta else Offset.Zero, if (allowRotation) turn else 0f)
+        } else null
+    }
+    DisposableEffect(penTransform) {
+        onDispose {
+            penTransform?.bounds = null
+            penTransform?.transform = null
+            penTransform?.reset()
+        }
+    }
+
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val roomWidth = maxWidth
         val roomHeight = maxHeight
@@ -496,6 +511,7 @@ internal fun DrawingPad(
             Box(Modifier.size(width, height).shadow(3.dp, shape).clip(shape).background(Color(PAPER))
                 .semantics { contentDescription = "Drawing canvas" }
                 .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
+                .onGloballyPositioned { penTransform?.bounds = it.boundsInWindow() }
                 .pointerInput(hoverEnabled) {
                     if (!hoverEnabled) return@pointerInput
                     awaitPointerEventScope {
@@ -546,7 +562,7 @@ internal fun DrawingPad(
                                         showStroke()
                                     }
                                 }
-                                val transforming = event.changes.count { it.pressed && it.type == PointerType.Touch } == 2 && (!penOnly || driver == null)
+                                val transforming = !penOnly && event.changes.count { it.pressed && it.type == PointerType.Touch } == 2
                                 if (transforming) {
                                     if (driver != null) {
                                         liveStroke.value = null
@@ -707,7 +723,7 @@ internal fun DrawingPad(
             }
         }
         if (!focused) {
-            StudioPopup(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp), anchor = { open ->
+            StudioPopup(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 4.dp).excludePenGestures(), anchor = { open ->
                 TextButton(onClick = open, modifier = Modifier.semantics { contentDescription = "Canvas zoom" }) {
                     Text("$zoomPercent%")
                 }

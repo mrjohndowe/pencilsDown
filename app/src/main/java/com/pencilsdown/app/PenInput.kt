@@ -9,51 +9,135 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
 import kotlin.math.hypot
+import kotlin.math.atan2
 import androidx.compose.ui.window.DialogWindowProvider
 
 internal val LocalPenOnly = staticCompositionLocalOf { false }
 internal val LocalPenTransform = staticCompositionLocalOf<PenCanvasTransform?> { null }
 
-// Route two-finger transforms directly to the canvas, never through clickable controls.
-internal class PenCanvasTransform {
-    var bounds: Rect? = null
-    var transform: ((Float, Offset, Offset) -> Unit)? = null
-    private var previous: Pair<Offset, Float>? = null
-    private var gestureAllowed = false
+// Contacts deliberately never enter the clickable control tree in strict Pen Mode.
+internal const val MAX_FINGER_MAJOR_DP = 105f
+internal const val MAX_SECOND_FINGER_DELAY_MS = 500L
 
-    fun reset() {
-        previous = null
-        gestureAllowed = false
+internal fun isGestureFinger(tool: Int, touchMajorDp: Float, toolMajorDp: Float): Boolean =
+    tool == MotionEvent.TOOL_TYPE_FINGER &&
+        touchMajorDp.isFinite() && toolMajorDp.isFinite() &&
+        touchMajorDp in 0f..MAX_FINGER_MAJOR_DP && toolMajorDp in 0f..MAX_FINGER_MAJOR_DP
+
+/** A gesture must start with two eligible fingers, close together in time, on the paper.
+ * Any extra contact or pen cancels it until all fingers are lifted. */
+internal class PenGestureGate {
+    private var firstId: Int? = null
+    private var firstDownTime = 0L
+    private var pair: Set<Int>? = null
+
+    fun reset() { firstId = null; pair = null; firstDownTime = 0L }
+
+    fun firstDown(id: Int, eligible: Boolean, time: Long) {
+        reset()
+        if (eligible) { firstId = id; firstDownTime = time }
     }
 
-    fun onEvent(event: MotionEvent) {
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL ||
-            event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.pointerCount != 2 ||
-            event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER ||
-            event.getToolType(1) != MotionEvent.TOOL_TYPE_FINGER) {
+    fun secondDown(ids: Set<Int>, eligible: Boolean, time: Long): Boolean {
+        val first = firstId
+        firstId = null
+        val accepted = first != null && ids.size == 2 && first in ids && eligible &&
+            time - firstDownTime in 0..MAX_SECOND_FINGER_DELAY_MS
+        pair = ids.takeIf { accepted }
+        return accepted
+    }
+
+    fun move(ids: Set<Int>, eligible: Boolean): Boolean {
+        if (!eligible || ids != pair) { reset(); return false }
+        return pair != null
+    }
+
+    // A rejected first contact must never turn into a gesture by moving into the paper.
+    fun waitingForSecond(id: Int, eligible: Boolean): Boolean {
+        if (!eligible || firstId != id) reset()
+        return firstId == id
+    }
+}
+
+internal class PenCanvasTransform {
+    var bounds: Rect? = null
+    var transform: ((Float, Offset, Offset, Float) -> Unit)? = null
+    val exclusions = mutableMapOf<Any, Rect>()
+    private val gate = PenGestureGate()
+    private data class Sample(val center: Offset, val distance: Float, val angle: Float)
+    private var previous: Sample? = null
+    private var penHovering = false
+
+    fun setPenHovering(hovering: Boolean) {
+        penHovering = hovering
+        if (hovering) reset()
+    }
+
+    fun reset() { previous = null; gate.reset() }
+
+    fun onEvent(event: MotionEvent, density: Float) {
+        val canvas = bounds
+        if (canvas == null || transform == null || penHovering ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL ||
+            event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_UP ||
+            event.pointerCount > 2) {
             reset()
             return
         }
-        val canvas = bounds ?: return
-        val a = Offset(event.getX(0), event.getY(0))
-        val b = Offset(event.getX(1), event.getY(1))
-        if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
-            gestureAllowed = canvas.contains(a) && canvas.contains(b)
-            previous = null
+        val points = List(event.pointerCount) { Offset(event.getX(it), event.getY(it)) }
+        val fingers = (0 until event.pointerCount).all { i ->
+            isGestureFinger(event.getToolType(i), event.getTouchMajor(i) / density, event.getToolMajor(i) / density)
         }
-        if (!gestureAllowed) return
+        val onPaper = points.all { point -> canvas.contains(point) && exclusions.values.none { it.contains(point) } }
+        val ids = (0 until event.pointerCount).map(event::getPointerId).toSet()
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            gate.firstDown(event.getPointerId(0), fingers && onPaper, event.eventTime)
+            previous = null
+            return
+        }
+        if (event.pointerCount == 1) {
+            gate.waitingForSecond(event.getPointerId(0), fingers && onPaper)
+            previous = null
+            return
+        }
+        val accepted = when (event.actionMasked) {
+            MotionEvent.ACTION_POINTER_DOWN -> gate.secondDown(ids, fingers && onPaper, event.eventTime)
+            MotionEvent.ACTION_MOVE -> gate.move(ids, fingers)
+            else -> false
+        }
+        if (!accepted) { previous = null; return }
+        val a = points[0]
+        val b = points[1]
         val center = (a + b) / 2f - canvas.topLeft
         val distance = hypot(a.x - b.x, a.y - b.y).coerceAtLeast(1f)
-        previous?.let { (oldCenter, oldDistance) ->
-            if (event.actionMasked == MotionEvent.ACTION_MOVE)
-                transform?.invoke(distance / oldDistance, oldCenter, center - oldCenter)
+        val angle = Math.toDegrees(atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())).toFloat()
+        previous?.let { old ->
+            if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                val rotation = ((angle - old.angle + 540f) % 360f) - 180f
+                transform?.invoke(distance / old.distance, old.center, center - old.center, rotation)
+            }
         }
-        previous = center to distance
+        previous = Sample(center, distance, angle)
     }
+}
+
+/** Floating controls cover part of the paper but must not start a canvas gesture. */
+@Composable
+internal fun Modifier.excludePenGestures(): Modifier {
+    val canvas = LocalPenTransform.current ?: return this
+    val key = remember { Any() }
+    DisposableEffect(canvas, key) {
+        onDispose { canvas.exclusions.remove(key) }
+    }
+    return onGloballyPositioned { canvas.exclusions[key] = it.boundsInWindow() }
 }
 
 internal enum class ContactKind { Pen, Finger, Other }
@@ -82,7 +166,8 @@ internal class PenTouchSequence {
 
         val pressed = if (change == ContactChange.Release) contacts.filterNot { it.id == changed } else contacts
         val pens = pressed.filter { it.kind == ContactKind.Pen }
-        val pen = pens.firstOrNull { usingPen && it.id in delivered } ?: pens.firstOrNull()
+        val pen = pens.firstOrNull { usingPen && it.id in delivered }
+            ?: pens.firstOrNull { change == ContactChange.Press && it.id == changed }
         val fingers = pressed.filter { it.kind == ContactKind.Finger }
         val continuingTouches = delivered.isNotEmpty() && !usingPen
         val newFinger = change == ContactChange.Press && fingers.any { it.id == changed }
@@ -139,7 +224,9 @@ internal class PenInputFilter {
             forward(event)
             return true
         }
-        val change = when (event.actionMasked) {
+        val canceledPen = (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) &&
+            event.flags and MotionEvent.FLAG_CANCELED != 0 && event.isPenContact(event.actionIndex)
+        val change = if (canceledPen) ContactChange.Cancel else when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> ContactChange.Press
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> ContactChange.Release
             MotionEvent.ACTION_MOVE -> ContactChange.Move
@@ -156,7 +243,7 @@ internal class PenInputFilter {
         for (delivery in sequence.advance(contacts, change, changed)) {
             send(event, delivery, forward)
         }
-        if (event.actionMasked == MotionEvent.ACTION_UP || change == ContactChange.Cancel) filtering = false
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) filtering = false
         return true
     }
 

@@ -9,6 +9,50 @@ import org.junit.Test
 private const val PALM_TOOL_TYPE = 5
 
 class PenInputTest {
+    @Test fun onlyNarrowActualFingersCanTransform() {
+        assertTrue(isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 45f, 55f))
+        assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 160f, 55f))
+        assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 45f, 160f))
+        assertTrue(!isGestureFinger(PALM_TOOL_TYPE, 30f, 30f))
+        assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_STYLUS, 0f, 0f))
+        assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, Float.NaN, 0f))
+    }
+
+    @Test fun rawGestureRequiresTwoEligibleContactsStartingTogether() {
+        val gate = PenGestureGate()
+        gate.firstDown(1, true, 1000)
+        assertTrue(gate.waitingForSecond(1, true))
+        assertTrue(gate.secondDown(setOf(1, 2), true, 1200))
+        assertTrue(gate.move(setOf(1, 2), true))
+        assertTrue(!gate.move(setOf(1, 2, 3), true))
+        assertTrue(!gate.move(setOf(1, 2), true))
+        assertTrue(!gate.secondDown(setOf(1, 2), true, 1250))
+    }
+
+    @Test fun rejectsPalmThenFingerAndInterruptedGestures() {
+        val gate = PenGestureGate()
+        gate.firstDown(1, false, 0)
+        assertTrue(!gate.secondDown(setOf(1, 2), true, 100))
+        gate.firstDown(1, true, 0)
+        assertTrue(!gate.secondDown(setOf(1, 2), true, 800))
+        gate.firstDown(1, true, 1000)
+        assertTrue(!gate.waitingForSecond(1, false))
+        assertTrue(!gate.secondDown(setOf(1, 2), true, 1200))
+        gate.firstDown(1, true, 2000)
+        assertTrue(gate.secondDown(setOf(1, 2), true, 2100))
+        assertTrue(!gate.move(setOf(1, 2), false))
+        assertTrue(!gate.move(setOf(1, 2), true))
+    }
+
+    @Test fun cancelledStylusCannotRestartFromMove() {
+        val input = PenTouchSequence()
+        input.advance(listOf(pen), ContactChange.Press, pen.id)
+        assertEquals(listOf(TouchDelivery(TouchAction.Cancel, listOf(pen.id))),
+            input.advance(listOf(pen), ContactChange.Cancel))
+        assertTrue(input.advance(listOf(pen), ContactChange.Move).isEmpty())
+        assertTrue(input.advance(listOf(pen), ContactChange.Press, pen.id).isNotEmpty())
+    }
+
     private val first = Contact(1, ContactKind.Finger)
     private val second = Contact(2, ContactKind.Finger)
     private val pen = Contact(3, ContactKind.Pen)

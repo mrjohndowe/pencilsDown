@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.36
+
+- Restored native Pen Mode touch filtering across the canvas, toolbars, menus, and in-app dialogs; only a stylus can operate controls.
+- Two deliberate fingers can still pan, pinch and rotate on the paper. Broad palm contacts, extra touches, long-resting contacts and touches during stylus input cannot start or continue canvas gestures.
+- Kept toolbars visible and screen pinning optional.
+
 ## 0.1.35
 
 - Kept the Fade brush and added a separate Fade Tool for lightening existing ink, with independent radius and strength and layer undo/redo.
