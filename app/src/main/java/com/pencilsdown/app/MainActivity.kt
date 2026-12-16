@@ -72,6 +72,8 @@ private val dark = darkColorScheme(
 
 class MainActivity : ComponentActivity() {
     private var penOnly by mutableStateOf(false)
+    private val penInput = PenInputFilter()
+    private val penTransform = PenCanvasTransform()
     private val penButton = PenButtonController()
     private var stylusKeySeen = false
     private var appPinnedForPenMode = false
@@ -86,7 +88,7 @@ class MainActivity : ComponentActivity() {
         val community = LocalSocialRepository(this)
         setContent {
             MaterialTheme(colorScheme = dark) {
-                CompositionLocalProvider(LocalPenOnly provides penOnly) {
+                CompositionLocalProvider(LocalPenOnly provides penOnly, LocalPenTransform provides penTransform) {
                     var selected by rememberSaveable { mutableStateOf(library.selected()) }
                     key(selected) {
                         val folder = remember { library.directory(selected) }
@@ -114,6 +116,7 @@ class MainActivity : ComponentActivity() {
                                         appPinnedForPenMode = false
                                     }
                                     penOnly = enabled
+                                    if (!enabled) { penTransform.setPenHovering(false); penTransform.reset() }
                                     applyPenOnlySystemBars()
                                 }
                             )
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyPenOnlySystemBars()
+        else { penTransform.setPenHovering(false); penTransform.reset() }
     }
 
     // Only hide system bars when the user opts into screen pinning.
@@ -148,6 +152,15 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
     }
 
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (penOnly) {
+            // Contact takes over from hover; the raw pen type still blocks finger transforms.
+            if (event.hasStylusPointer()) penTransform.setPenHovering(false)
+            penTransform.onEvent(event, resources.displayMetrics.density.coerceAtLeast(0.1f))
+        } else penTransform.reset()
+        return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY) {
             stylusKeySeen = true
@@ -161,6 +174,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (penOnly && event.hasStylusPointer()) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> penTransform.setPenHovering(true)
+                MotionEvent.ACTION_HOVER_EXIT -> penTransform.setPenHovering(false)
+            }
+        }
         // Some pens only report the barrel button through hover button state.
         // Prefer key events when the device delivers them so one click is not counted twice.
         if (!stylusKeySeen && event.hasStylusPointer()) {
@@ -173,7 +192,7 @@ class MainActivity : ComponentActivity() {
                 MotionEvent.ACTION_HOVER_EXIT -> penButton.release()
             }
         }
-        return super.dispatchGenericMotionEvent(event)
+        return (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
     }
 
     private fun MotionEvent.hasStylusPointer(): Boolean = (0 until pointerCount).any {
@@ -755,7 +774,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         }
                     )
                     if (!focusCanvas) {
-                        val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp)
+                        val brushPosition = Modifier.align(Alignment.CenterStart).padding(start = 6.dp).excludePenGestures()
                         if (showBrushControls) {
                             BrushControls(sizeSlider, opacitySlider, color, railHeight,
                                 setInk = ::chooseInk, openRgb = { showRgbPicker = true },
@@ -776,6 +795,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                             (centerY + brushTabY).coerceIn(0f, maxY).roundToInt()
                                         )
                                     }
+                                    .excludePenGestures()
                                     .pointerInput(startX, maxX, centerY) {
                                         detectDragGestures { change, drag ->
                                             change.consume()
@@ -799,7 +819,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                 toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
                                 move = ::moveLayer, rename = { renamingLayer = it }, delete = { deletingLayer = it },
                                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 6.dp)
-                                    .heightIn(max = (railHeight - 40.dp).coerceAtLeast(0.dp))
+                                    .heightIn(max = (railHeight - 40.dp).coerceAtLeast(0.dp)).excludePenGestures()
                             )
                         }
                     }
@@ -1115,7 +1135,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             title = { Text("Enter Pen mode") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Draw with the stylus. Menus still accept finger taps; two fingers can transform the canvas.")
+                    Text("Use the stylus for drawing and every menu. Single-finger touches and palms are blocked; two deliberate fingers can transform the canvas.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pinAppOnEntry, onCheckedChange = {
                             pinAppOnEntry = it

@@ -59,6 +59,7 @@ internal fun StudioAlertDialog(
         title = title,
         text = text,
         confirmButton = {
+            PenDialogInput()
             confirmButton()
         },
         dismissButton = dismissButton,
@@ -69,6 +70,7 @@ internal fun StudioAlertDialog(
 @Composable
 internal fun StudioDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismissRequest) {
+        PenDialogInput()
         content()
     }
 }
@@ -285,25 +287,15 @@ private fun PenButtonActionRow(
     action: PenButtonAction,
     choose: (PenButtonGesture, PenButtonAction) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(gesture.label, style = MaterialTheme.typography.labelLarge)
             Text(action.label, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Box {
-            TextButton(onClick = { expanded = true }) { Text("Change") }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                for (option in PenButtonAction.entries) {
-                    DropdownMenuItem(
-                        text = { Text(option.label) },
-                        onClick = {
-                            choose(gesture, option)
-                            expanded = false
-                        }
-                    )
-                }
+        StudioPopup(anchor = { open -> TextButton(onClick = open) { Text("Change") } }) { close ->
+            for (option in PenButtonAction.entries) {
+                StudioMenuItem(option.label, close, checked = option == action) { choose(gesture, option) }
             }
         }
     }
