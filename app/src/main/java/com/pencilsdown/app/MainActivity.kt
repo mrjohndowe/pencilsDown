@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
             if (event.hasStylusPointer()) penTransform.setPenHovering(false)
             penTransform.onEvent(event, resources.displayMetrics.density.coerceAtLeast(0.1f))
         } else penTransform.reset()
-        return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
+        return penInput.dispatch(event, penOnly, resources.displayMetrics.density) { super.dispatchTouchEvent(it) }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
