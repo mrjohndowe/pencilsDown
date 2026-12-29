@@ -7,7 +7,7 @@ import org.junit.Test
 
 class PenButtonTest {
     @Test fun defaultGesturesMatchTheRequestedActions() {
-        assertEquals(PenButtonAction.ToggleSketch, defaultPenButtonAction(PenButtonGesture.Single))
+        assertEquals(PenButtonAction.ToggleReference, defaultPenButtonAction(PenButtonGesture.Single))
         assertEquals(PenButtonAction.ToggleTrace, defaultPenButtonAction(PenButtonGesture.Double))
         assertEquals(PenButtonAction.NextBrush, defaultPenButtonAction(PenButtonGesture.Triple))
         assertEquals(PenButtonAction.PenWheel, defaultPenButtonAction(PenButtonGesture.Hold))
@@ -18,6 +18,8 @@ class PenButtonTest {
         for (gesture in PenButtonGesture.entries) {
             assertTrue(PenButtonAction.entries.any { it == defaultPenButtonAction(gesture) })
         }
+        assertTrue(PenButtonAction.entries.any { it == PenButtonAction.ToggleReference })
+        assertTrue(PenButtonAction.entries.any { it == PenButtonAction.ToggleSketch })
         assertTrue(PenButtonAction.entries.any { it == PenButtonAction.Undo })
         assertTrue(PenButtonAction.entries.any { it == PenButtonAction.Eraser })
         assertTrue(PenButtonAction.entries.any { it == PenButtonAction.TogglePenOnly })

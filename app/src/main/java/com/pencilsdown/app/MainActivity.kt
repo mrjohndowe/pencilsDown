@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private val penTransform = PenCanvasTransform()
     private val penButton = PenButtonController()
     private var stylusKeySeen = false
+    private var motionPenButtonDown = false
     private var appPinnedForPenMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
                                         appPinnedForPenMode = false
                                     }
                                     penOnly = enabled
-                                    if (!enabled) { penTransform.setPenHovering(false); penTransform.reset() }
+                                    if (!enabled) penTransform.clearProximity()
                                     applyPenOnlySystemBars()
                                 }
                             )
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyPenOnlySystemBars()
-        else { penTransform.setPenHovering(false); penTransform.reset() }
+        else { penTransform.clearProximity(); penButton.cancel(); stylusKeySeen = false; motionPenButtonDown = false }
     }
 
     // Only hide system bars when the user opts into screen pinning.
@@ -154,11 +155,15 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (penOnly) {
-            // Contact takes over from hover; the raw pen type still blocks finger transforms.
-            if (event.hasStylusPointer()) penTransform.setPenHovering(false)
             penTransform.onEvent(event, resources.displayMetrics.density.coerceAtLeast(0.1f))
         } else penTransform.reset()
-        return penInput.dispatch(event, penOnly, resources.displayMetrics.density) { super.dispatchTouchEvent(it) }
+        if (!stylusKeySeen && event.hasStylusPointer()) {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                penButton.cancel()
+                motionPenButtonDown = false
+            } else updatePenButtonState(event)
+        }
+        return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -176,23 +181,31 @@ class MainActivity : ComponentActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (penOnly && event.hasStylusPointer()) {
             when (event.actionMasked) {
-                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> penTransform.setPenHovering(true)
-                MotionEvent.ACTION_HOVER_EXIT -> penTransform.setPenHovering(false)
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> penTransform.setPenHovering(true, event.eventTime)
+                MotionEvent.ACTION_HOVER_EXIT -> penTransform.setPenHovering(false, event.eventTime)
             }
         }
         // Some pens only report the barrel button through hover button state.
         // Prefer key events when the device delivers them so one click is not counted twice.
         if (!stylusKeySeen && event.hasStylusPointer()) {
             when (event.actionMasked) {
-                MotionEvent.ACTION_BUTTON_PRESS -> penButton.press()
-                MotionEvent.ACTION_BUTTON_RELEASE -> penButton.release()
-                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
-                    if (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0) penButton.press()
-                    else penButton.release()
-                MotionEvent.ACTION_HOVER_EXIT -> penButton.release()
+                MotionEvent.ACTION_BUTTON_PRESS -> if (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) setMotionPenButton(true)
+                MotionEvent.ACTION_BUTTON_RELEASE -> if (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) setMotionPenButton(false)
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> updatePenButtonState(event)
+                MotionEvent.ACTION_HOVER_EXIT -> setMotionPenButton(false)
             }
         }
         return (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun updatePenButtonState(event: MotionEvent) {
+        setMotionPenButton(event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0)
+    }
+
+    private fun setMotionPenButton(pressed: Boolean) {
+        if (motionPenButtonDown == pressed) return
+        motionPenButtonDown = pressed
+        if (pressed) penButton.press() else penButton.release()
     }
 
     private fun MotionEvent.hasStylusPointer(): Boolean = (0 until pointerCount).any {
@@ -250,7 +263,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     var pinAppOnEntry by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pin_pen_mode", false)) }
     var allowZoom by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_zoom", true)) }
     var allowPan by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_pan", true)) }
-    var allowRotation by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_rotate", true)) }
+    var blockFingerGestures by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_block_all_touch", false)) }
     var screenPaper by remember { mutableStateOf(CanvasDimensions(720, 720)) }
     var hasScreenPaper by remember { mutableStateOf(false) }
     var showCanvasSizes by rememberSaveable { mutableStateOf(false) }
@@ -595,6 +608,14 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         redo = redo.filterIndexed { index, _ -> index != entryIndex }
     }
 
+    fun toggleReference() {
+        if (!draft.hasPhoto && draft.guide.isEmpty()) {
+            notify("Import a reference image first.")
+            return
+        }
+        if (!busy) autosave(draft.toggleReferenceVisibility())
+    }
+
     fun toggleSketch() {
         if (photo == null) {
             notify("Import a photo before showing a sketch.")
@@ -652,6 +673,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         when (action) {
             PenButtonAction.None -> Unit
             PenButtonAction.ToggleSketch -> toggleSketch()
+            PenButtonAction.ToggleReference -> toggleReference()
             PenButtonAction.ToggleTrace -> toggleTrace()
             PenButtonAction.NextBrush -> cyclePen()
             PenButtonAction.PenWheel -> showPenWheel = true
@@ -811,7 +833,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse,
                         preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null,
                         focused = focusCanvas,
-                        allowZoom = allowZoom, allowPan = allowPan, allowRotation = allowRotation,
+                        allowZoom = allowZoom, allowPan = allowPan, blockFingerGestures = blockFingerGestures,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
                             val leavesMark = when {
@@ -910,7 +932,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
                             StudioMenuItem(if (draft.referenceVisible) "Hide reference image" else "Show reference image", close, !busy) {
-                                autosave(draft.copy(referenceVisible = !draft.referenceVisible))
+                                toggleReference()
                             }
                             StudioMenuItem("Reference opacity", close, !busy && draft.hasPhoto) { showReferenceOpacity = true }
                         }
@@ -1188,7 +1210,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             title = { Text("Enter Pen mode") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Use the stylus for drawing and every menu. Single-finger touches and palms are blocked; two deliberate fingers can transform the canvas.")
+                    Text("Only the stylus operates drawing and menus. Two narrow fingers can zoom or pan when the pen is away from the screen. Block all finger gestures for maximum palm rejection.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pinAppOnEntry, onCheckedChange = {
                             pinAppOnEntry = it
@@ -1197,16 +1219,16 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         Text("Pin the app while drawing")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowZoom, { allowZoom = it; studioSettings.edit().putBoolean("pen_zoom", it).apply() })
+                        Checkbox(allowZoom, { allowZoom = it; studioSettings.edit().putBoolean("pen_zoom", it).apply() }, enabled = !blockFingerGestures)
                         Text("Two-finger zoom")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowPan, { allowPan = it; studioSettings.edit().putBoolean("pen_pan", it).apply() })
+                        Checkbox(allowPan, { allowPan = it; studioSettings.edit().putBoolean("pen_pan", it).apply() }, enabled = !blockFingerGestures)
                         Text("Two-finger pan")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowRotation, { allowRotation = it; studioSettings.edit().putBoolean("pen_rotate", it).apply() })
-                        Text("Two-finger rotation")
+                        Checkbox(blockFingerGestures, { blockFingerGestures = it; studioSettings.edit().putBoolean("pen_block_all_touch", it).apply() })
+                        Text("Block all finger gestures")
                     }
                     if (pinAppOnEntry) {
                         Text("Android may ask you to confirm screen pinning. Exit Pen mode with the on-screen pen button to unpin.",

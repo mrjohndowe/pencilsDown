@@ -55,10 +55,21 @@ class DrawingTest {
 
     @Test fun referenceAndTraceVisibilityAreIndependent() {
         val draft = Draft(hasPhoto = true, traceLines = true)
-        val hidden = draft.copy(referenceVisible = false)
+        val hidden = draft.toggleReferenceVisibility()
         assertTrue(hidden.hasPhoto)
         assertTrue(hidden.traceLines)
         assertTrue(!hidden.referenceVisible)
+        assertEquals(draft, hidden.toggleReferenceVisibility())
+    }
+
+    @Test fun penButtonReferenceTogglePreservesInkSketchAndOpacity() {
+        val ink = Stroke(1, 0.02f, listOf(Dot(0.2f, 0.2f)))
+        val draft = Draft(hasPhoto = true, sketch = true, traceLines = true,
+            referenceOpacity = 0.4f, traceOpacity = 0.7f, strokes = listOf(ink))
+        assertEquals(draft.copy(referenceVisible = false), draft.toggleReferenceVisibility())
+        assertEquals(draft, draft.toggleReferenceVisibility().toggleReferenceVisibility())
+        val blank = Draft()
+        assertEquals(blank, blank.toggleReferenceVisibility())
     }
 
     @Test fun traceThicknessPreservesOriginalAlpha() {

@@ -11,7 +11,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -63,8 +62,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlin.math.cos
-import kotlin.math.sin
 
 internal val StudioMat = Color(0xff32343e)
 private val StudioChrome = Color(0xff1f2028)
@@ -443,7 +440,7 @@ internal fun DrawingPad(
     reference: Bitmap?, referenceAlpha: Int, trace: Bitmap?, ink: Int, brush: Float, enabled: Boolean,
     layer: InkLayer, tool: BrushTool, penOnly: Boolean, showPenHoverCursor: Boolean, opacity: Float, busy: Boolean,
     recording: Boolean, preparingTimeLapse: Boolean, preparingTraceLines: Boolean, focused: Boolean,
-    allowZoom: Boolean, allowPan: Boolean, allowRotation: Boolean,
+    allowZoom: Boolean, allowPan: Boolean, blockFingerGestures: Boolean,
     onGestureActive: (Boolean) -> Unit, onStroke: (Stroke) -> Unit
 ) {
     val gesture by rememberUpdatedState(onGestureActive)
@@ -462,25 +459,16 @@ internal fun DrawingPad(
     val zoomPercent by remember { derivedStateOf { (zoom * 100).roundToInt() } }
     var panX by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
     var panY by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
-    var angle by rememberSaveable(paper.width, paper.height) { mutableFloatStateOf(0f) }
     var viewport by remember { mutableStateOf(Size.Zero) }
 
-    fun rotated(point: Offset, degrees: Float): Offset {
-        val radians = degrees * Math.PI / 180
-        val c = cos(radians).toFloat()
-        val s = sin(radians).toFloat()
-        return Offset(point.x * c - point.y * s, point.x * s + point.y * c)
-    }
-
-    fun transform(target: Float, pivot: Offset, delta: Offset = Offset.Zero, turn: Float = 0f) {
+    fun transform(target: Float, pivot: Offset, delta: Offset = Offset.Zero) {
         if (viewport.width <= 0f || viewport.height <= 0f) return
         val next = target.coerceIn(1f, 6f)
         val center = Offset(viewport.width / 2f, viewport.height / 2f)
         val oldPan = Offset(panX * viewport.width, panY * viewport.height)
         val anchor = pivot - center - oldPan
-        val newPan = pivot + delta - center - rotated(anchor * (next / zoom), turn)
-        angle = (angle + turn) % 360f
-        val limit = if (angle == 0f) (next - 1f) / 2f else next
+        val newPan = pivot + delta - center - anchor * (next / zoom)
+        val limit = (next - 1f) / 2f
         panX = (newPan.x / viewport.width).coerceIn(-limit, limit)
         panY = (newPan.y / viewport.height).coerceIn(-limit, limit)
         zoom = next
@@ -488,9 +476,9 @@ internal fun DrawingPad(
 
     val penTransform = LocalPenTransform.current
     SideEffect {
-        penTransform?.transform = if (penOnly) { ratio, pivot, delta, turn ->
+        penTransform?.transform = if (penOnly && !blockFingerGestures && (allowZoom || allowPan)) { ratio, pivot, delta ->
             transform(zoom * if (allowZoom) ratio else 1f, pivot,
-                if (allowPan) delta else Offset.Zero, if (allowRotation) turn else 0f)
+                if (allowPan) delta else Offset.Zero)
         } else null
     }
     DisposableEffect(penTransform) {
@@ -524,7 +512,7 @@ internal fun DrawingPad(
                         }
                     }
                 }
-                .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity, paper, allowZoom, allowPan, allowRotation) {
+                .pointerInput(ink, brush, enabled, layer.id, tool, penOnly, opacity, paper) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
@@ -533,7 +521,7 @@ internal fun DrawingPad(
                             val pressure = if (change.isPen()) change.pressure.coerceIn(0f, 1f) else 1f
                             val center = Offset(size.width / 2f, size.height / 2f)
                             val pan = Offset(panX * size.width, panY * size.height)
-                            val local = rotated(position - center - pan, -angle) / zoom
+                            val local = (position - center - pan) / zoom
                             val edge = maxOf(size.width, size.height).toFloat()
                             return Dot(
                                 0.5f + local.x.coerceIn(-center.x, center.x) / edge,
@@ -571,9 +559,7 @@ internal fun DrawingPad(
                                     }
                                     val center = event.calculateCentroid(useCurrent = false)
                                     if (center != Offset.Unspecified) transform(
-                                        zoom * if (!penOnly || allowZoom) event.calculateZoom() else 1f, center,
-                                        if (!penOnly || allowPan) event.calculatePan() else Offset.Zero,
-                                        if (!penOnly || allowRotation) event.calculateRotation() else 0f)
+                                        zoom * event.calculateZoom(), center, event.calculatePan())
                                 }
                                 val change = event.changes.firstOrNull { it.id == driver }
                                 if (change != null) {
@@ -605,7 +591,6 @@ internal fun DrawingPad(
                 // Keep touch coordinates on the fixed viewport and transform the drawing layer.
                 Box(Modifier.matchParentSize().graphicsLayer {
                     transformOrigin = TransformOrigin.Center
-                    rotationZ = angle
                     translationX = panX * size.width
                     translationY = panY * size.height
                     scaleX = zoom
@@ -686,8 +671,8 @@ internal fun DrawingPad(
                                             style = OutlineStroke(inner))
                                     }
                                 }
-                                if (footprint.angle + angle != 0f) {
-                                    rotate(footprint.angle + angle, center) {
+                                if (footprint.angle != 0f) {
+                                    rotate(footprint.angle, center) {
                                         outlineShape(footprint.width, footprint.height, footprint.oval)
                                     }
                                 } else {
@@ -730,8 +715,8 @@ internal fun DrawingPad(
             }) { close ->
                 StudioMenuItem("Zoom in", close, zoom < 6f) { transform(zoom * 1.5f, Offset(viewport.width / 2f, viewport.height / 2f)) }
                 StudioMenuItem("Zoom out", close, zoom > 1f) { transform(zoom / 1.5f, Offset(viewport.width / 2f, viewport.height / 2f)) }
-                StudioMenuItem("Reset view", close, zoom != 1f || angle != 0f || panX != 0f || panY != 0f) {
-                    zoom = 1f; angle = 0f; panX = 0f; panY = 0f
+                StudioMenuItem("Reset view", close, zoom != 1f || panX != 0f || panY != 0f) {
+                    zoom = 1f; panX = 0f; panY = 0f
                 }
             }
         }

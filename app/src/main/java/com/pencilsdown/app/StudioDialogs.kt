@@ -264,7 +264,7 @@ internal fun PenButtonOptions(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Click the S Pen button once for sketch, twice for trace lines, three times to change pens, or hold it for the pen wheel. You can assign a different action to each gesture.",
+                    "By default, click the S Pen button once to show or hide the reference image, twice for trace lines, three times to change pens, or hold it for the pen wheel. You can assign a different action to each gesture.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

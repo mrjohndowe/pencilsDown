@@ -14,7 +14,8 @@ internal enum class PenButtonGesture(val label: String) {
 
 internal enum class PenButtonAction(val label: String) {
     None("Nothing"),
-    ToggleSketch("Show or hide sketch"),
+    ToggleReference("Show or hide reference image"),
+    ToggleSketch("Switch between photo and sketch"),
     ToggleTrace("Show or hide trace lines"),
     NextBrush("Next pen"),
     PenWheel("Open pen wheel"),
@@ -24,7 +25,7 @@ internal enum class PenButtonAction(val label: String) {
 }
 
 internal fun defaultPenButtonAction(gesture: PenButtonGesture): PenButtonAction = when (gesture) {
-    PenButtonGesture.Single -> PenButtonAction.ToggleSketch
+    PenButtonGesture.Single -> PenButtonAction.ToggleReference
     PenButtonGesture.Double -> PenButtonAction.ToggleTrace
     PenButtonGesture.Triple -> PenButtonAction.NextBrush
     PenButtonGesture.Hold -> PenButtonAction.PenWheel
@@ -132,6 +133,8 @@ internal class PenButtonController(
         pressed = false
         holdFired = false
         clicks = 0
+        swallowRelease = false
+        lastReleaseAt = 0L
     }
 
     private companion object {
