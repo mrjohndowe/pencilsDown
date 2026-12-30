@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private val penTransform = PenCanvasTransform()
     private val penButton = PenButtonController()
     private var stylusKeySeen = false
+    private var motionPenButtonDown = false
     private var appPinnedForPenMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +117,7 @@ class MainActivity : ComponentActivity() {
                                         appPinnedForPenMode = false
                                     }
                                     penOnly = enabled
-                                    if (!enabled) { penTransform.setPenHovering(false); penTransform.reset() }
+                                    if (!enabled) penTransform.clearProximity()
                                     applyPenOnlySystemBars()
                                 }
                             )
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyPenOnlySystemBars()
-        else { penTransform.setPenHovering(false); penTransform.reset() }
+        else { penTransform.clearProximity(); penButton.cancel(); stylusKeySeen = false; motionPenButtonDown = false }
     }
 
     // Only hide system bars when the user opts into screen pinning.
@@ -154,10 +155,14 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (penOnly) {
-            // Contact takes over from hover; the raw pen type still blocks finger transforms.
-            if (event.hasStylusPointer()) penTransform.setPenHovering(false)
             penTransform.onEvent(event, resources.displayMetrics.density.coerceAtLeast(0.1f))
         } else penTransform.reset()
+        if (!stylusKeySeen && event.hasStylusPointer()) {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                penButton.cancel()
+                motionPenButtonDown = false
+            } else updatePenButtonState(event)
+        }
         return penInput.dispatch(event, penOnly) { super.dispatchTouchEvent(it) }
     }
 
@@ -176,23 +181,31 @@ class MainActivity : ComponentActivity() {
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (penOnly && event.hasStylusPointer()) {
             when (event.actionMasked) {
-                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> penTransform.setPenHovering(true)
-                MotionEvent.ACTION_HOVER_EXIT -> penTransform.setPenHovering(false)
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> penTransform.setPenHovering(true, event.eventTime)
+                MotionEvent.ACTION_HOVER_EXIT -> penTransform.setPenHovering(false, event.eventTime)
             }
         }
         // Some pens only report the barrel button through hover button state.
         // Prefer key events when the device delivers them so one click is not counted twice.
         if (!stylusKeySeen && event.hasStylusPointer()) {
             when (event.actionMasked) {
-                MotionEvent.ACTION_BUTTON_PRESS -> penButton.press()
-                MotionEvent.ACTION_BUTTON_RELEASE -> penButton.release()
-                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE ->
-                    if (event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0) penButton.press()
-                    else penButton.release()
-                MotionEvent.ACTION_HOVER_EXIT -> penButton.release()
+                MotionEvent.ACTION_BUTTON_PRESS -> if (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) setMotionPenButton(true)
+                MotionEvent.ACTION_BUTTON_RELEASE -> if (event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY) setMotionPenButton(false)
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> updatePenButtonState(event)
+                MotionEvent.ACTION_HOVER_EXIT -> setMotionPenButton(false)
             }
         }
         return (penOnly && event.isOtherPointerMotion()) || super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun updatePenButtonState(event: MotionEvent) {
+        setMotionPenButton(event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0)
+    }
+
+    private fun setMotionPenButton(pressed: Boolean) {
+        if (motionPenButtonDown == pressed) return
+        motionPenButtonDown = pressed
+        if (pressed) penButton.press() else penButton.release()
     }
 
     private fun MotionEvent.hasStylusPointer(): Boolean = (0 until pointerCount).any {
@@ -243,14 +256,14 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     val drawingInput = remember { MutableStateFlow(false) }
     val drawingGesture by drawingInput.collectAsState()
     var redo by remember { mutableStateOf<List<IndexedValue<Stroke>>>(emptyList()) }
-    var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last().id) }
+    var selectedLayerId by rememberSaveable { mutableStateOf(draft.layers.last { !it.isGroup }.id) }
     var showLayers by rememberSaveable { mutableStateOf(true) }
     var focusCanvas by rememberSaveable { mutableStateOf(false) }
     var showPenModeDialog by rememberSaveable { mutableStateOf(false) }
     var pinAppOnEntry by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pin_pen_mode", false)) }
     var allowZoom by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_zoom", true)) }
     var allowPan by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_pan", true)) }
-    var allowRotation by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_rotate", true)) }
+    var blockFingerGestures by remember(studioSettings) { mutableStateOf(studioSettings.getBoolean("pen_block_all_touch", false)) }
     var screenPaper by remember { mutableStateOf(CanvasDimensions(720, 720)) }
     var hasScreenPaper by remember { mutableStateOf(false) }
     var showCanvasSizes by rememberSaveable { mutableStateOf(false) }
@@ -279,7 +292,12 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     var renamingLayer by remember { mutableStateOf<InkLayer?>(null) }
     var deletingLayer by remember { mutableStateOf<InkLayer?>(null) }
-    val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: draft.layers.last()
+    var stylingLayer by remember { mutableStateOf<InkLayer?>(null) }
+    var groupingLayer by remember { mutableStateOf<InkLayer?>(null) }
+    var mergingLayer by remember { mutableStateOf<Pair<InkLayer, Boolean>?>(null) }
+    var mergeUndo by remember { mutableStateOf<Pair<Draft, String>?>(null) }
+    var mergeRedo by remember { mutableStateOf<Pair<Draft, String>?>(null) }
+    val selectedLayer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: draft.layers.last { !it.isGroup }
     val selectedInkIndex = draft.strokes.indexOfLast { it.layerId == selectedLayer.id }
     val selectedRedo = redo.lastOrNull { it.value.layerId == selectedLayer.id }
     var automaticRecording by remember(studioSettings) {
@@ -327,6 +345,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         }
     }
     fun autosave(next: Draft) {
+        mergeUndo = null
+        mergeRedo = null
         draft = next
         store.autosave(next) { error ->
             notify("Draft could not be saved: ${error.localizedMessage.orEmpty()}")
@@ -335,6 +355,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     suspend fun save(next: Draft): Boolean {
         return try {
             withContext(Dispatchers.IO + NonCancellable) { store.save(next) }
+            mergeUndo = null
+            mergeRedo = null
             draft = next
             true
         } catch (error: CancellationException) {
@@ -450,10 +472,9 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
     val saveDrawing = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
         if (uri != null) operation("Drawing saved") {
-            val strokes = draft.visibleInk()
-            val dimensions = draft.dimensions
+            val source = draft
             withContext(Dispatchers.IO) {
-                val data = encodeInk(strokes, dimensions)
+                val data = encodeInk(source)
                 requireNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(data) }
             }
         }
@@ -498,7 +519,6 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             else notify("Draw on a visible layer to make a time-lapse.")
             return
         }
-        val layerOrder = source.layers.map { it.id }
         preparingTimeLapse = true
         // When switching drafts, finish saving before allowing any more edits or disposing this studio.
         if (afterSaved != null) busy = true
@@ -515,7 +535,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                     )
                 }
                 val output = requireNotNull(temporary)
-                exportInkVideo(captured, output, layerOrder, drawingInput, source.dimensions)
+                exportInkVideo(captured, output, source.layers, drawingInput, source.dimensions)
                 rendered = true
                 if (saveImmediately) {
                     video = saveInkRecording(context, output).toString()
@@ -565,20 +585,41 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
 
     val recording = recordFrom != NO_RECORDING
     val manualRecording = recordFrom >= 0
-    val canEditHistory = !busy && !manualRecording && !selectedLayer.locked
-    val canUndo = canEditHistory && selectedInkIndex >= 0
-    val canRedo = canEditHistory && selectedRedo != null
+    val canEditHistory = !busy && !manualRecording && !selectedLayer.isGroup && !draft.layers.isLocked(selectedLayer.id)
+    val canUndo = (!busy && !manualRecording && mergeUndo != null) || (canEditHistory && selectedInkIndex >= 0)
+    val canRedo = (!busy && !manualRecording && mergeRedo != null) || (canEditHistory && selectedRedo != null)
     val inkByLayer = remember(draft.strokes) { draft.strokes.groupBy(Stroke::layerId) }
     val hasVisibleInk = remember(draft.layers, inkByLayer) {
-        draft.layers.any { it.visible && it.id in inkByLayer }
+        draft.layers.visibleLeaves().any { it.id in inkByLayer }
+    }
+
+    fun undoMerge() {
+        if (busy || manualRecording) return
+        val (before, selection) = mergeUndo ?: return
+        val after = draft to selectedLayerId
+        autosave(before)
+        mergeRedo = after
+        selectedLayerId = selection
+        redo = emptyList()
+    }
+
+    fun redoMerge() {
+        if (busy || manualRecording) return
+        val (after, selection) = mergeRedo ?: return
+        val before = draft to selectedLayerId
+        autosave(after)
+        mergeUndo = before
+        selectedLayerId = selection
+        redo = emptyList()
     }
 
     fun undoStroke() {
         // Read the current ink and layer here instead of the indexes captured by the last
         // composition, so a second undo cannot remove at an index the list no longer has.
         if (busy || manualRecording) return
+        if (mergeUndo != null) { undoMerge(); return }
         val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
-        if (layer.locked) return
+        if (layer.isGroup || draft.layers.isLocked(layer.id)) return
         val (strokes, entry) = removeLastStroke(draft.strokes, layer.id) ?: return
         autosave(draft.copy(strokes = strokes))
         redo = redo + entry
@@ -586,13 +627,22 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
 
     fun redoStroke() {
         if (busy || manualRecording) return
+        if (mergeRedo != null) { redoMerge(); return }
         val layer = draft.layers.firstOrNull { it.id == selectedLayerId } ?: return
-        if (layer.locked) return
+        if (layer.isGroup || draft.layers.isLocked(layer.id)) return
         val entryIndex = redo.indexOfLast { it.value.layerId == layer.id }
         if (entryIndex < 0) return
         val entry = redo[entryIndex]
         autosave(draft.copy(strokes = insertRedoStroke(draft.strokes, entry)))
         redo = redo.filterIndexed { index, _ -> index != entryIndex }
+    }
+
+    fun toggleReference() {
+        if (!draft.hasPhoto && draft.guide.isEmpty()) {
+            notify("Import a reference image first.")
+            return
+        }
+        if (!busy) autosave(draft.toggleReferenceVisibility())
     }
 
     fun toggleSketch() {
@@ -652,6 +702,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         when (action) {
             PenButtonAction.None -> Unit
             PenButtonAction.ToggleSketch -> toggleSketch()
+            PenButtonAction.ToggleReference -> toggleReference()
             PenButtonAction.ToggleTrace -> toggleTrace()
             PenButtonAction.NextBrush -> cyclePen()
             PenButtonAction.PenWheel -> showPenWheel = true
@@ -668,11 +719,10 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
         }
     }
 
-    fun addLayer() {
-        if (busy) return
-        val suffix = generateSequence(1) { it + 1 }.first { n -> draft.layers.none { it.name == "Layer $n" } }
-        val layer = InkLayer(java.util.UUID.randomUUID().toString(), "Layer $suffix")
-        autosave(draft.copy(layers = draft.layers + layer))
+    fun addLayer(group: Boolean = false) {
+        if (busy || manualRecording) return
+        val (next, layer) = draft.newLayer(selectedLayerId, group)
+        autosave(next)
         selectedLayerId = layer.id
     }
 
@@ -682,12 +732,24 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     }
 
     fun moveLayer(layer: InkLayer, change: Int) {
-        if (busy) return
-        val index = draft.layers.indexOfFirst { it.id == layer.id }
-        val destination = index + change
-        if (index < 0 || destination !in draft.layers.indices) return
-        val next = draft.layers.toMutableList().apply { add(destination, removeAt(index)) }
-        autosave(draft.copy(layers = next))
+        if (busy || manualRecording) return
+        draft.moveLayer(layer.id, change)?.let(::autosave)
+    }
+
+    fun mergeLayers(layer: InkLayer, groupOnly: Boolean) {
+        if (busy || manualRecording) return
+        val plan = draft.mergePlan(layer.id, groupOnly) ?: return
+        val before = draft
+        val previousSelection = selectedLayerId
+        operation("Layers merged") {
+            val png = withContext(Dispatchers.Default) { rasterizeMerge(before, plan) }
+            check(draft == before) { "The drawing changed during merge; try again." }
+            val (next, merged) = before.finishMerge(plan, png)
+            autosave(next)
+            mergeUndo = before to previousSelection
+            selectedLayerId = merged.id
+            redo = emptyList()
+        }
     }
 
     BackHandler(enabled = penOnly || tab != 0 || focusCanvas || showLayers) {
@@ -788,7 +850,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         }
                     }
                     HorizontalDivider()
-                    StudioMenuItem("Clear layer", close, canUndo) { clearDialog = true }
+                    StudioMenuItem("Clear layer", close, canEditHistory && selectedInkIndex >= 0) { clearDialog = true }
                 }
 
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged {
@@ -805,13 +867,13 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         referenceAlpha = if (draft.sketch) SKETCH_GUIDE_ALPHA else 255,
                         trace = traceOverlay,
                         ink = color, brush = sizeSlider.value,
-                        enabled = !busy && draft.drawingVisible && selectedLayer.visible && !selectedLayer.locked,
+                        enabled = !busy && draft.drawingVisible && !selectedLayer.isGroup && draft.layers.isVisible(selectedLayer.id) && !draft.layers.isLocked(selectedLayer.id),
                         layer = selectedLayer, tool = tool, penOnly = penOnly, showPenHoverCursor = showPenHoverCursor,
                         opacity = if (tool == BrushTool.FadeMarks) opacitySlider.value.coerceAtLeast(0.01f) else opacitySlider.value,
                         busy = busy, recording = recording, preparingTimeLapse = preparingTimeLapse,
                         preparingTraceLines = draft.traceLines && photo != null && traceOverlay == null,
                         focused = focusCanvas,
-                        allowZoom = allowZoom, allowPan = allowPan, allowRotation = allowRotation,
+                        allowZoom = allowZoom, allowPan = allowPan, blockFingerGestures = blockFingerGestures,
                         onGestureActive = { drawingInput.value = it },
                         onStroke = { stroke ->
                             val leavesMark = when {
@@ -819,7 +881,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                                 stroke.tool.dragsInk -> stroke.points.size > 1 && stroke.opacity > 0f
                                 else -> true
                             }
-                            if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && it.visible && !it.locked }) {
+                            if (leavesMark && !busy && draft.layers.any { it.id == stroke.layerId && !it.isGroup } && draft.layers.isVisible(stroke.layerId) && !draft.layers.isLocked(stroke.layerId)) {
                                 recordFrom = recordingAfterStroke(recordFrom, automaticRecording)
                                 autosave(draft.copy(strokes = draft.strokes + stroke))
                                 redo = emptyList()
@@ -865,12 +927,17 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         }
                         if (showLayers) {
                             LayerPanel(
-                                layers = draft.layers, inkByLayer = inkByLayer, selectedId = selectedLayer.id,
+                                draft = draft, inkByLayer = inkByLayer, selectedId = selectedLayer.id,
                                 busy = busy, recording = manualRecording,
-                                close = { showLayers = false }, select = { selectedLayerId = it }, add = ::addLayer,
+                                close = { showLayers = false }, select = { selectedLayerId = it },
+                                add = { addLayer() }, addGroup = { addLayer(true) },
                                 toggleVisibility = { layer -> updateLayer(layer.id) { it.copy(visible = !it.visible) } },
                                 toggleLock = { layer -> updateLayer(layer.id) { it.copy(locked = !it.locked) } },
+                                toggleExpanded = { layer -> updateLayer(layer.id) { it.copy(expanded = !it.expanded) } },
                                 move = ::moveLayer, rename = { renamingLayer = it }, delete = { deletingLayer = it },
+                                editStyle = { stylingLayer = it }, changeGroup = { groupingLayer = it },
+                                merge = { layer, group -> mergingLayer = layer to group }, canUndoMerge = mergeUndo != null,
+                                undoMerge = ::undoMerge,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 6.dp)
                                     .heightIn(max = (railHeight - 40.dp).coerceAtLeast(0.dp)).excludePenGestures()
                             )
@@ -910,7 +977,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         StudioMenuItem("Import photo", close, !busy) { picker.launch("image/*") }
                         if (draft.hasPhoto || draft.guide.isNotEmpty()) {
                             StudioMenuItem(if (draft.referenceVisible) "Hide reference image" else "Show reference image", close, !busy) {
-                                autosave(draft.copy(referenceVisible = !draft.referenceVisible))
+                                toggleReference()
                             }
                             StudioMenuItem("Reference opacity", close, !busy && draft.hasPhoto) { showReferenceOpacity = true }
                         }
@@ -1114,17 +1181,46 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             renamingLayer = null
         }
     }
+    stylingLayer?.let { layer ->
+        LayerStyleDialog(layer, draft.dimensions, apply = { updated ->
+            updateLayer(layer.id) { updated }
+            stylingLayer = null
+        }, dismiss = { stylingLayer = null })
+    }
+    groupingLayer?.let { layer ->
+        LayerGroupDialog(layer, draft.layers, choose = { parent ->
+            draft.reparentLayer(layer.id, parent)?.let(::autosave)
+            groupingLayer = null
+        }, dismiss = { groupingLayer = null })
+    }
+    mergingLayer?.let { (layer, groupOnly) ->
+        val plan = draft.mergePlan(layer.id, groupOnly)
+        if (plan != null) {
+            StudioAlertDialog(onDismissRequest = { mergingLayer = null },
+                title = { Text(if (groupOnly) "Merge group?" else "Merge layers?") },
+                text = {
+                    Text("Combine ${plan.roots.joinToString(" + ") { it.name }} into ${plan.name}. Effects and opacity are baked into transparent ink; hidden children are omitted. Blend modes that depend on layers outside this selection may look different. Merged ink is rasterized at up to ${MERGE_MAX_EDGE}px. Undo merge is available until your next edit.")
+                }, dismissButton = { TextButton(onClick = { mergingLayer = null }) { Text("Cancel") } },
+                confirmButton = { TextButton(onClick = {
+                    mergingLayer = null
+                    mergeLayers(layer, groupOnly)
+                }) { Text("Merge") } })
+        }
+    }
     deletingLayer?.let { layer ->
         StudioAlertDialog(onDismissRequest = { deletingLayer = null }, title = { Text("Delete ${layer.name}?") },
-            text = { Text("This removes the layer and all its strokes.") },
+            text = { Text(if (layer.isGroup) "This removes the group, its layers, and their ink." else "This removes the layer and all its strokes.") },
             dismissButton = { TextButton(onClick = { deletingLayer = null }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = {
-                val next = draft.layers.filterNot { it.id == layer.id }
-                autosave(draft.copy(layers = next, strokes = draft.strokes.filterNot { it.layerId == layer.id }))
-                if (selectedLayerId == layer.id) selectedLayerId = next.last().id
-                redo = emptyList()
+                val ids = draft.layers.subtreeIds(layer.id)
+                val next = draft.layers.filterNot { it.id in ids }
+                if (next.any { !it.isGroup } && ids.none { draft.layers.isLocked(it) }) {
+                    autosave(draft.copy(layers = next, strokes = draft.strokes.filterNot { it.layerId in ids }))
+                    if (selectedLayerId in ids) selectedLayerId = next.last { !it.isGroup }.id
+                    redo = emptyList()
+                }
                 deletingLayer = null
-            }) { Text("Delete layer") } })
+            }) { Text("Delete") } })
     }
     if (showingDrafts) {
         val entries = remember { library.list() }
@@ -1188,7 +1284,7 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
             title = { Text("Enter Pen mode") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Use the stylus for drawing and every menu. Single-finger touches and palms are blocked; two deliberate fingers can transform the canvas.")
+                    Text("Only the stylus operates drawing and menus. Two narrow fingers can zoom or pan when the pen is away from the screen. Block all finger gestures for maximum palm rejection.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = pinAppOnEntry, onCheckedChange = {
                             pinAppOnEntry = it
@@ -1197,16 +1293,16 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
                         Text("Pin the app while drawing")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowZoom, { allowZoom = it; studioSettings.edit().putBoolean("pen_zoom", it).apply() })
+                        Checkbox(allowZoom, { allowZoom = it; studioSettings.edit().putBoolean("pen_zoom", it).apply() }, enabled = !blockFingerGestures)
                         Text("Two-finger zoom")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowPan, { allowPan = it; studioSettings.edit().putBoolean("pen_pan", it).apply() })
+                        Checkbox(allowPan, { allowPan = it; studioSettings.edit().putBoolean("pen_pan", it).apply() }, enabled = !blockFingerGestures)
                         Text("Two-finger pan")
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(allowRotation, { allowRotation = it; studioSettings.edit().putBoolean("pen_rotate", it).apply() })
-                        Text("Two-finger rotation")
+                        Checkbox(blockFingerGestures, { blockFingerGestures = it; studioSettings.edit().putBoolean("pen_block_all_touch", it).apply() })
+                        Text("Block all finger gestures")
                     }
                     if (pinAppOnEntry) {
                         Text("Android may ask you to confirm screen pinning. Exit Pen mode with the on-screen pen button to unpin.",
@@ -1225,9 +1321,8 @@ private fun Studio(store: DraftStore, restored: Result<Draft>, photos: LocalPhot
     if (captionDialog) {
         PostDrawingDialog(dismiss = { captionDialog = false }) { caption, nsfw ->
             captionDialog = false
-            val strokes = draft.visibleInk()
-            val dimensions = draft.dimensions
-            social { community.publish(caption, encodeInk(strokes, dimensions), nsfw) }
+            val source = draft
+            social { community.publish(caption, encodeInk(source), nsfw) }
             tab = 2
         }
     }
@@ -1366,12 +1461,13 @@ private fun share(context: Context, uri: android.net.Uri, type: String) {
     context.startActivity(Intent.createChooser(send, null))
 }
 
-private fun encodeInk(strokes: List<Stroke>, dimensions: CanvasDimensions): ByteArray {
+private fun encodeInk(draft: Draft): ByteArray {
+    val dimensions = draft.dimensions
     val bitmap = Bitmap.createBitmap(dimensions.width, dimensions.height, Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bitmap)
     canvas.drawColor(PAPER)
     canvas.paperSquare(dimensions.width.toFloat(), dimensions.height.toFloat()) { paper, edge ->
-        paintInk(paper, strokes, edge)
+        LayerStackRenderer(cachedInk = false, maxEdge = MERGE_MAX_EDGE).draw(paper, draft.layers, draft.strokes.groupBy(Stroke::layerId), edge)
     }
     return try {
         ByteArrayOutputStream().use {

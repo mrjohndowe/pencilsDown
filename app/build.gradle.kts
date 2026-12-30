@@ -11,8 +11,8 @@ android {
         applicationId = "com.pencilsdown.app"
         minSdk = 23
         targetSdk = 36
-        versionCode = 38
-        versionName = "0.1.37"
+        versionCode = 40
+        versionName = "0.1.39"
     }
     val releaseKeyFile = System.getenv("PENCILSDOWN_KEYSTORE")
     if (!releaseKeyFile.isNullOrBlank()) {

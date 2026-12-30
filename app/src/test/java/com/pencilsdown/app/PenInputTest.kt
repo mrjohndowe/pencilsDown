@@ -11,6 +11,7 @@ private const val PALM_TOOL_TYPE = 5
 class PenInputTest {
     @Test fun onlyNarrowActualFingersCanTransform() {
         assertTrue(isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 45f, 55f))
+        assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 70f, 55f))
         assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 160f, 55f))
         assertTrue(!isGestureFinger(MotionEvent.TOOL_TYPE_FINGER, 45f, 160f))
         assertTrue(!isGestureFinger(PALM_TOOL_TYPE, 30f, 30f))
@@ -67,64 +68,67 @@ class PenInputTest {
         assertTrue(input.advance(listOf(first), ContactChange.Release, first.id).isEmpty())
     }
 
-    @Test fun admitsTwoFingersAndEndsTheGestureWhenEitherLifts() {
-        val input = PenTouchSequence()
-        val pair = listOf(first, second)
-        input.advance(listOf(first), ContactChange.Press, first.id)
-
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.Down, listOf(1), 1), TouchDelivery(TouchAction.PointerDown, listOf(1, 2), 2)),
-            input.advance(pair, ContactChange.Press, second.id)
-        )
-        assertEquals(listOf(TouchDelivery(TouchAction.Move, listOf(1, 2))), input.advance(pair, ContactChange.Move))
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.PointerUp, listOf(1, 2), 2), TouchDelivery(TouchAction.Up, listOf(1), 1)),
-            input.advance(pair, ContactChange.Release, second.id)
-        )
-        assertTrue(input.advance(listOf(first), ContactChange.Move).isEmpty())
-    }
-
-    @Test fun continuesAThreeFingerGestureAfterOneFingerLifts() {
+    @Test fun twoOrMoreFingersNeverReachControlsEvenWhenClassifiedAsFingers() {
         val input = PenTouchSequence()
         val pair = listOf(first, second)
         val third = Contact(5, ContactKind.Finger)
-        input.advance(pair, ContactChange.Press, second.id)
-
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.PointerDown, listOf(1, 2, 5), 5)),
-            input.advance(pair + third, ContactChange.Press, third.id)
-        )
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.PointerUp, listOf(1, 2, 5), 1)),
-            input.advance(pair + third, ContactChange.Release, first.id)
-        )
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.Move, listOf(2, 5))),
-            input.advance(listOf(second, third), ContactChange.Move)
-        )
+        assertTrue(input.advance(listOf(first), ContactChange.Press, first.id).isEmpty())
+        assertTrue(input.advance(pair, ContactChange.Press, second.id).isEmpty())
+        assertTrue(input.advance(pair, ContactChange.Move).isEmpty())
+        assertTrue(input.advance(pair + third, ContactChange.Press, third.id).isEmpty())
+        assertTrue(input.advance(pair + third, ContactChange.Release, first.id).isEmpty())
+        assertTrue(input.advance(listOf(second, third), ContactChange.Move).isEmpty())
+        assertTrue(input.advance(listOf(second, third), ContactChange.Release, third.id).isEmpty())
+        assertTrue(input.advance(listOf(second), ContactChange.Release, second.id).isEmpty())
     }
 
-    @Test fun holdingOneFingerCanQualifyAnotherTap() {
+    @Test fun repeatedFingerTapsNeverReachControlsWhileAnotherContactRests() {
         val input = PenTouchSequence()
         val pair = listOf(first, second)
-        val press = input.advance(pair, ContactChange.Press, second.id)
-        input.advance(pair, ContactChange.Release, second.id)
-        assertEquals(press, input.advance(pair, ContactChange.Press, second.id))
+        input.advance(listOf(first), ContactChange.Press, first.id)
+        repeat(5) {
+            assertTrue(input.advance(pair, ContactChange.Press, second.id).isEmpty())
+            assertTrue(input.advance(pair, ContactChange.Release, second.id).isEmpty())
+        }
     }
 
-    @Test fun penTakesPriorityAndCancelsActiveFingerControls() {
+    @Test fun penTakesPriorityAndIgnoresExtraContactsWithoutInterruptingInk() {
         val input = PenTouchSequence()
         val pair = listOf(first, second)
         input.advance(pair, ContactChange.Press, second.id)
         val mixed = pair + pen + mouse
-
-        assertEquals(
-            listOf(TouchDelivery(TouchAction.Cancel, listOf(1, 2)), TouchDelivery(TouchAction.Down, listOf(3), 3)),
-            input.advance(mixed, ContactChange.Press, pen.id)
-        )
+        assertEquals(listOf(TouchDelivery(TouchAction.Down, listOf(3), 3)),
+            input.advance(mixed, ContactChange.Press, pen.id))
+        assertTrue(input.advance(mixed, ContactChange.Press, mouse.id).isEmpty())
         assertEquals(listOf(TouchDelivery(TouchAction.Move, listOf(3))), input.advance(mixed, ContactChange.Move))
+        assertTrue(input.advance(mixed, ContactChange.Release, second.id).isEmpty())
         assertEquals(listOf(TouchDelivery(TouchAction.Up, listOf(3), 3)), input.advance(mixed, ContactChange.Release, pen.id))
         assertTrue(input.advance(pair, ContactChange.Move).isEmpty())
+        assertTrue(input.advance(pair, ContactChange.Press, first.id).isEmpty())
+    }
+
+    @Test fun penProximityBlocksFingerGesturesDuringHoverAndForCooldownAfterwards() {
+        val proximity = PenProximityGate()
+        assertTrue(!proximity.blocksFingers(1000))
+        proximity.hover(true, 1000)
+        assertTrue(proximity.blocksFingers(4000))
+        proximity.hover(false, 4000)
+        assertTrue(proximity.blocksFingers(4749))
+        assertTrue(!proximity.blocksFingers(4750))
+        proximity.contact(5000)
+        assertTrue(proximity.blocksFingers(5749))
+        assertTrue(!proximity.blocksFingers(5750))
+        proximity.contact(6000)
+        proximity.reset()
+        assertTrue(!proximity.blocksFingers(6001))
+    }
+
+    @Test fun secondFingerMustArriveWithinTightenedTimeWindow() {
+        val gate = PenGestureGate()
+        gate.firstDown(1, true, 1000)
+        assertTrue(!gate.secondDown(setOf(1, 2), true, 1301))
+        gate.firstDown(1, true, 2000)
+        assertTrue(gate.secondDown(setOf(1, 2), true, 2300))
     }
 
     @Test fun productionTouchKindsBlockFingersAndPalms() {

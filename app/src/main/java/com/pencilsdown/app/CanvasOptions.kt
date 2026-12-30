@@ -35,6 +35,10 @@ internal fun fitScreenDimensions(width: Int, height: Int): CanvasDimensions {
         (height * scale).roundToInt().coerceAtLeast(1))
 }
 
+/** The photo/guide can be hidden without changing trace lines, artwork, or sketch mode. */
+internal fun Draft.toggleReferenceVisibility(): Draft =
+    if (hasPhoto || guide.isNotEmpty()) copy(referenceVisible = !referenceVisible) else this
+
 /** Keep the entire existing sheet centered and uniformly scaled inside its new bounds. */
 internal fun Draft.resizePaper(next: CanvasDimensions): Draft {
     if (dimensions == next && canvasWidth > 0) return this
@@ -45,6 +49,7 @@ internal fun Draft.resizePaper(next: CanvasDimensions): Draft {
         canvasWidth = next.width, canvasHeight = next.height,
         referenceWidth = if (hasReference) referenceWidth * scale else next.widthFraction,
         referenceHeight = if (hasReference) referenceHeight * scale else next.heightFraction,
+        layers = layers.map { it.copy(effects = it.effects.scaled(scale)) },
         strokes = strokes.map { stroke ->
             stroke.copy(width = stroke.width * scale,
                 points = stroke.points.map { p -> p.copy(x = 0.5f + (p.x - 0.5f) * scale, y = 0.5f + (p.y - 0.5f) * scale) })

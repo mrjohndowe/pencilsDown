@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.39
+
+- Automatically name ink layers, nested groups, and merged layers; organize the expandable layer stack with inherited group visibility and locks.
+- Add per-layer and group opacity, seven blend modes, and configurable color overlay, outline, drop shadow, and outer glow. Save all layer styles with the draft and use the shared compositor in canvas, PNG export, and time-lapse.
+- Merge down or merge a group into transparent editable raster ink (up to 2048 px); confirm before baking effects, and undo the merge before the next edit.
+
+## 0.1.38
+
+- Pen Mode forwards only actual stylus contacts to app controls and ink; canvas pan/zoom uses a separate stricter two-finger gate, with palm size, spacing, timing and pen-proximity checks. Enable Block all finger gestures for fully stylus-only input.
+- Removed canvas rotation in all drawing modes; zoom, pan and Reset view remain.
+- Single-click the stylus button to show or hide the reference image without deleting it or changing ink or trace lines. The action is configurable alongside the existing pen gestures; existing custom assignments are preserved.
+
 ## 0.1.37
 
 - Restored automatic canvas recording, enabled by default: the first committed stroke starts a full-draft ink time-lapse.

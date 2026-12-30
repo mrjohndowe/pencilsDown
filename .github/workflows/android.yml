@@ -39,8 +39,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-37.0 build-tools;37.0.0
+      - name: Test build retry handling
+        run: python3 -B -m unittest discover -s .github/scripts -p test_gradle_retry.py
       - name: Build and test
-        run: bash gradlew assembleDebug testDebugUnitTest --console=plain
+        run: python3 .github/scripts/gradle_retry.py assembleDebug testDebugUnitTest --console=plain
       - name: Build signed release
         if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
         env:
@@ -55,7 +57,7 @@ jobs:
           trap 'rm -f "$PENCILSDOWN_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$PENCILSDOWN_KEYSTORE"
           chmod 600 "$PENCILSDOWN_KEYSTORE"
-          bash gradlew assembleRelease --console=plain
+          python3 .github/scripts/gradle_retry.py assembleRelease --console=plain
       - name: Package and verify the APK
         id: package
         run: |

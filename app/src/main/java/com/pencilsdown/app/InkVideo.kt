@@ -71,12 +71,11 @@ internal fun timeLapseFramePoints(strokes: List<Stroke>): IntArray {
 
 // Export accepts only stroke data. The editor's guide renderer is outside this path.
 internal suspend fun exportInkVideo(
-    strokes: List<Stroke>, output: File, layerOrder: List<String>, drawingActive: StateFlow<Boolean>, dimensions: CanvasDimensions = CanvasDimensions(SIZE, SIZE)
+    strokes: List<Stroke>, output: File, layers: List<InkLayer>, drawingActive: StateFlow<Boolean>, dimensions: CanvasDimensions = CanvasDimensions(SIZE, SIZE)
 ) = withContext(timeLapseDispatcher) {
     val coroutine = currentCoroutineContext()
     val replay = strokes.filter { it.points.isNotEmpty() }
-    val inkRenderer = InkRenderer(cacheCommittedLayers = true)
-    val layerRanks = layerOrder.withIndex().associate { it.value to it.index }
+    val inkRenderer = LayerStackRenderer()
     val framePoints = timeLapseFramePoints(replay)
     require(framePoints.isNotEmpty())
     // Align encoder dimensions while maintaining the selected paper ratio as closely as possible.
@@ -124,7 +123,8 @@ internal suspend fun exportInkVideo(
                         val frameInk = inkFrame(replay, framePoints[frame])
                         val partial = frameInk.lastOrNull()?.takeUnless { it === replay[frameInk.lastIndex] }
                         canvas.paperSquare(width.toFloat(), height.toFloat()) { paper, edge ->
-                            inkRenderer.draw(paper, frameInk.sortedBy { layerRanks.getValue(it.layerId) }, edge, partial)
+                            val committed = if (partial != null) frameInk.dropLast(1) else frameInk
+                            inkRenderer.draw(paper, layers, committed.groupBy(Stroke::layerId), edge, partial)
                         }
                         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
                         requireNotNull(codec.getInputImage(input)).use { writeYuv(it, pixels, lumaRow, width, height) }
