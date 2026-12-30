@@ -171,9 +171,18 @@ data class Stroke(
     val layerId: String = BASE_LAYER_ID,
     val tool: BrushTool = BrushTool.Ballpoint,
     val opacity: Float = 1f,
-    val renderVersion: Int = CURRENT_BRUSH_RENDERING
+    val renderVersion: Int = CURRENT_BRUSH_RENDERING,
+    val rasterPng: String? = null
 )
-data class InkLayer(val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false)
+data class InkLayer(
+    val id: String, val name: String, val visible: Boolean = true, val locked: Boolean = false,
+    val opacity: Float = 1f,
+    val blend: LayerBlend = LayerBlend.Normal,
+    val effects: LayerEffects = LayerEffects(),
+    val parentId: String? = null,
+    val isGroup: Boolean = false,
+    val expanded: Boolean = true
+)
 
 /** Removes the newest stroke on [layerId], returning the new ink and the removed stroke. */
 internal fun removeLastStroke(strokes: List<Stroke>, layerId: String): Pair<List<Stroke>, IndexedValue<Stroke>>? {
@@ -195,7 +204,7 @@ data class Draft(
     val hasPhoto: Boolean = false,
     val sketch: Boolean = false,
     val sketchWeight: Float = 0f,
-    val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Ink")),
+    val layers: List<InkLayer> = listOf(InkLayer(BASE_LAYER_ID, "Layer 1")),
     val traceLines: Boolean = false,
     val traceWeight: Float = 0f,
     val traceDetail: Float = DEFAULT_TRACE_DETAIL,
@@ -218,8 +227,7 @@ data class Draft(
     fun visibleInk(active: Stroke? = null): List<Stroke> {
         val grouped = strokes.groupBy { it.layerId }
         return buildList {
-            for (layer in layers) {
-                if (!layer.visible) continue
+            for (layer in layers.visibleLeaves()) {
                 grouped[layer.id]?.let(::addAll)
                 if (active?.layerId == layer.id) add(active)
             }
@@ -227,7 +235,7 @@ data class Draft(
     }
 
     fun recordedInk(from: Int): List<Stroke> {
-        val visibleIds = layers.filter { it.visible }.map { it.id }.toSet()
+        val visibleIds = layers.visibleLeaves().map { it.id }.toSet()
         return strokes.drop(from).filter { it.layerId in visibleIds }
     }
 }

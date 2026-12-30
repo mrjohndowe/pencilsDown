@@ -1,6 +1,8 @@
 package com.pencilsdown.app
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -22,7 +24,11 @@ fun paintInk(canvas: Canvas, strokes: List<Stroke>, size: Float) {
 }
 
 /** Ink-drag tools sample a transparent raster of the current layer. */
-internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
+internal class InkRenderer(
+    private val cacheCommittedLayers: Boolean = false,
+    private val maxLayerEdge: Int = MAX_LAYER_EDGE
+) {
+    private val mergedImages = LinkedHashMap<Pair<String, Int>, Bitmap>(2, 0.75f, true)
     private val layers = LinkedHashMap<String, RasterLayer>(MAX_CACHED_LAYERS, 0.75f, true)
     private val erase = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -35,6 +41,29 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
     private var dragPatch = IntArray(0)
 
     fun drawStroke(canvas: Canvas, stroke: Stroke, size: Float) {
+        val png = stroke.rasterPng
+        if (png != null) {
+            if (stroke.points.size < 2) return
+            val target = size.roundToInt().coerceAtLeast(1)
+            val key = png to target
+            val bitmap = mergedImages[key] ?: run {
+                val bytes = Base64.decode(png, Base64.DEFAULT)
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                var sample = 1
+                while (maxOf(options.outWidth, options.outHeight) / (sample * 2) >= target) sample *= 2
+                options.inJustDecodeBounds = false
+                options.inSampleSize = sample
+                val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return
+                if (mergedImages.size >= 2) mergedImages.remove(mergedImages.keys.first())
+                mergedImages[key] = decoded
+                decoded
+            }
+            val a = stroke.points.first()
+            val b = stroke.points.last()
+            canvas.drawBitmap(bitmap, null, RectF(a.x * size, a.y * size, b.x * size, b.y * size), bitmapPaint)
+            return
+        }
         paintStrokes(canvas, listOf(stroke), size, erase)
     }
 
@@ -48,10 +77,10 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
             while (end < strokes.size && strokes[end].layerId == id) end++
             val layer = strokes.subList(start, end)
             when {
-                cacheCommittedLayers || layer.any { it.tool.dragsInk } -> {
+                cacheCommittedLayers || layer.any { it.tool.dragsInk || it.rasterPng != null } -> {
                     val pending = active.takeIf { layer.last() === it }
                     val committed = if (pending == null) layer else layer.subList(0, layer.lastIndex)
-                    drawCachedLayer(canvas, id, committed, size, active = pending)
+                    drawCachedLayer(canvas, id, committed, size, active = pending, edgeLimit = maxLayerEdge)
                 }
                 layer.any { it.tool == BrushTool.Eraser || it.tool == BrushTool.FadeMarks } -> {
                     val checkpoint = canvas.saveLayer(0f, 0f, size, size, null)
@@ -69,7 +98,7 @@ internal class InkRenderer(private val cacheCommittedLayers: Boolean = false) {
         active: Stroke? = null, edgeLimit: Int = MAX_LAYER_EDGE
     ) {
         if (size <= 0f || (strokes.isEmpty() && active == null)) return
-        val edge = size.roundToInt().coerceIn(1, minOf(edgeLimit, MAX_LAYER_EDGE))
+        val edge = size.roundToInt().coerceIn(1, minOf(edgeLimit, maxLayerEdge))
         val raster = layerRaster(layerId, edge)
         redraw(raster, strokes)
         val drawable = if (active == null) {

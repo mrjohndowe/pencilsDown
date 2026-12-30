@@ -49,6 +49,7 @@ internal fun Draft.resizePaper(next: CanvasDimensions): Draft {
         canvasWidth = next.width, canvasHeight = next.height,
         referenceWidth = if (hasReference) referenceWidth * scale else next.widthFraction,
         referenceHeight = if (hasReference) referenceHeight * scale else next.heightFraction,
+        layers = layers.map { it.copy(effects = it.effects.scaled(scale)) },
         strokes = strokes.map { stroke ->
             stroke.copy(width = stroke.width * scale,
                 points = stroke.points.map { p -> p.copy(x = 0.5f + (p.x - 0.5f) * scale, y = 0.5f + (p.y - 0.5f) * scale) })

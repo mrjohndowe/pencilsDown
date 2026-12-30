@@ -42,7 +42,8 @@ class DraftStore(directory: File) {
                     }, stroke.optString("layer", BASE_LAYER_ID),
                     BrushTool.entries.firstOrNull { it.name == stroke.optString("tool") } ?: BrushTool.Ballpoint,
                     stroke.optDouble("opacity", 1.0).toFloat().coerceIn(0f, 1f),
-                    stroke.optInt("renderVersion", LEGACY_BRUSH_RENDERING))
+                    stroke.optInt("renderVersion", LEGACY_BRUSH_RENDERING),
+                    stroke.optString("rasterPng").takeIf { it.isNotBlank() && it != "null" })
             },
             guide = json.optString("guide"),
             hasPhoto = json.optBoolean("photo"),
@@ -64,8 +65,13 @@ class DraftStore(directory: File) {
             referenceHeight = json.optDouble("referenceHeight", 1.0).toFloat().coerceIn(0.01f, 1f),
             layers = json.optJSONArray("layers")?.objects { layer ->
                 InkLayer(layer.getString("id"), layer.getString("name"), layer.optBoolean("visible", true),
-                    layer.optBoolean("locked", false))
-            }?.ifEmpty { Draft().layers } ?: Draft().layers
+                    layer.optBoolean("locked", false),
+                    layer.finiteFloat("opacity", 1f, 0f, 1f),
+                    LayerBlend.entries.firstOrNull { it.name == layer.optString("blend") } ?: LayerBlend.Normal,
+                    layer.optJSONObject("effects").readLayerEffects(),
+                    layer.optString("parentId").takeIf { it.isNotBlank() && it != "null" },
+                    layer.optBoolean("isGroup"), layer.optBoolean("expanded", true))
+            }?.normalizedLayers() ?: Draft().layers
         )
     }
 
@@ -81,6 +87,17 @@ class DraftStore(directory: File) {
                 json.name("name").value(layer.name)
                 json.name("visible").value(layer.visible)
                 json.name("locked").value(layer.locked)
+                json.name("opacity").value(layer.opacity.toDouble())
+                json.name("blend").value(layer.blend.name)
+                json.name("isGroup").value(layer.isGroup)
+                json.name("expanded").value(layer.expanded)
+                layer.parentId?.let { json.name("parentId").value(it) }
+                json.name("effects").beginObject()
+                json.writeLayerEffect("overlay", layer.effects.overlay)
+                json.writeLayerEffect("outline", layer.effects.outline)
+                json.writeLayerEffect("shadow", layer.effects.shadow)
+                json.writeLayerEffect("glow", layer.effects.glow)
+                json.endObject()
                 json.endObject()
             }
             json.endArray()
@@ -102,6 +119,7 @@ class DraftStore(directory: File) {
                 json.name("tool").value(stroke.tool.name)
                 json.name("opacity").value(stroke.opacity.toDouble())
                 json.name("renderVersion").value(stroke.renderVersion.toLong())
+                stroke.rasterPng?.let { json.name("rasterPng").value(it) }
                 json.endObject()
             }
             json.endArray()
@@ -132,6 +150,34 @@ class DraftStore(directory: File) {
 
     private fun <T> JSONArray.objects(transform: (JSONObject) -> T): List<T> =
         List(length()) { transform(getJSONObject(it)) }
+}
+
+private fun JSONObject.finiteFloat(key: String, fallback: Float, min: Float, max: Float): Float =
+    optDouble(key, fallback.toDouble()).toFloat().let { if (it.isFinite()) it.coerceIn(min, max) else fallback }
+
+private fun JSONObject?.readLayerEffects(): LayerEffects {
+    val defaults = LayerEffects()
+    fun effect(key: String, default: LayerEffect): LayerEffect {
+        val json = this?.optJSONObject(key) ?: return default
+        return LayerEffect(json.optBoolean("enabled", default.enabled), json.optInt("color", default.color),
+            json.finiteFloat("opacity", default.opacity, 0f, 1f),
+            json.finiteFloat("size", default.size, 0f, 0.1f),
+            json.finiteFloat("offsetX", default.offsetX, -0.1f, 0.1f),
+            json.finiteFloat("offsetY", default.offsetY, -0.1f, 0.1f))
+    }
+    return LayerEffects(effect("overlay", defaults.overlay), effect("outline", defaults.outline),
+        effect("shadow", defaults.shadow), effect("glow", defaults.glow))
+}
+
+private fun JsonWriter.writeLayerEffect(key: String, effect: LayerEffect) {
+    name(key).beginObject()
+    name("enabled").value(effect.enabled)
+    name("color").value(effect.color.toLong())
+    name("opacity").value(effect.opacity.toDouble())
+    name("size").value(effect.size.toDouble())
+    name("offsetX").value(effect.offsetX.toDouble())
+    name("offsetY").value(effect.offsetY.toDouble())
+    endObject()
 }
 
 class LocalPhoto(private val context: Context, directory: File) {

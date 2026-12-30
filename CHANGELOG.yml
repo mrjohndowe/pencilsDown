@@ -1,5 +1,11 @@
 project: pencilsDown
 releases:
+  - version: "0.1.39"
+    changes:
+      - "Automatically name ink layers, nested groups, and merged layers; organize the expandable layer stack with inherited group visibility and locks."
+      - "Add per-layer and group opacity, seven blend modes, and configurable color overlay, outline, drop shadow, and outer glow. Save all layer styles with the draft and use the shared compositor in canvas, PNG export, and time-lapse."
+      - "Merge down or merge a group into transparent editable raster ink (up to 2048 px); confirm before baking effects, and undo the merge before the next edit."
+
   - version: "0.1.38"
     changes:
       - "Pen Mode forwards only actual stylus contacts to app controls and ink; canvas pan/zoom uses a separate stricter two-finger gate, with palm size, spacing, timing and pen-proximity checks. Enable Block all finger gestures for fully stylus-only input."
